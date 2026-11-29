@@ -9,8 +9,8 @@ local MASK = "Interface\\CharacterFrame\\TempPortraitAlphaMask"
 local TAXI = { Horde = 132268, Alliance = 132239 }
 local FALLBACK = { r = 0.2, g = 1, b = 0.4 }
 local CLUSTER = { r = 1, g = 0.82, b = 0 }
-local BADGE = 14
-local LIFT = 20
+local BADGE = 26
+local LIFT = 27
 local ROW = 5
 local MAX_INSIDE = 10
 local SKULL = "Interface\\TargetingFrame\\UI-TargetingFrame-Skull"
@@ -269,7 +269,7 @@ local function SetBadge(pin, instance, scale)
   end
   pin.Badge:SetSize(BADGE / scale, BADGE / scale)
   pin.Badge:ClearAllPoints()
-  pin.Badge:SetPoint("CENTER", pin, "BOTTOMRIGHT", -2 / scale, 2 / scale)
+  pin.Badge:SetPoint("CENTER", pin, "BOTTOMRIGHT")
   pin.Badge:Show()
 end
 
@@ -366,7 +366,7 @@ local function InsideSlots(group, scale, out)
     items[MAX_INSIDE] = rest
   end
   local ex, ey = group.x, group.y
-  local step, lift = (SIZE + 5) / scale, LIFT / scale
+  local step, lift = (SIZE + 9) / scale, LIFT / scale
   for i, item in ipairs(items) do
     local row = math.floor((i - 1) / ROW)
     local inRow = math.min(ROW, #items - row * ROW)

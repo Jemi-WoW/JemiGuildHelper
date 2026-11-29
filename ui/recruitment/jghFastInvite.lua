@@ -94,10 +94,12 @@ local function SortValue(row, key)
 end
 
 local function BuildRows()
-  local rows, hiddenContacted = {}, 0
-  local showAll = JGH.DB().showContacted
+  local rows, hiddenContacted, foreign = {}, 0, 0
+  local showAll, skipForeign = JGH.DB().showContacted, JGH.DB().skipForeign
   for name, r in pairs(Who.results) do
-    if not showAll and Contacts.IsHidden(name) then
+    if skipForeign and Who.IsForeign(name) then
+      foreign = foreign + 1
+    elseif not showAll and Contacts.IsHidden(name) then
       hiddenContacted = hiddenContacted + 1
     else
       rows[#rows + 1] = r
@@ -109,7 +111,7 @@ local function BuildRows()
     if sortAsc then return va < vb end
     return va > vb
   end)
-  return rows, hiddenContacted
+  return rows, hiddenContacted, foreign
 end
 
 -- Next untouched player in the order the list shows them.
@@ -238,11 +240,12 @@ end
 
 local function UpdateRows()
   if not view or not view:IsShown() then return end
-  local rows, hidden = BuildRows()
+  local rows, hidden, foreign = BuildRows()
   tbl:SetRows(rows)
   local parts = { #rows .. " found" }
   if Who.stats.guilded > 0 then parts[#parts + 1] = Who.stats.guilded .. " in a guild skipped" end
   if hidden > 0 then parts[#parts + 1] = hidden .. " contacted hidden" end
+  if foreign > 0 then parts[#parts + 1] = foreign .. " foreign skipped" end
   view.Summary:SetText(table.concat(parts, "  |cff666666-|r  "))
   view.Empty:SetShown(#rows == 0)
   UpdateWhisperNext()
@@ -267,16 +270,16 @@ local function UpdateScanState()
     if Who.state == "ready" and #Who.queue > 0 then
       label = ("Scan next (%d left)"):format(#Who.queue)
       text = "Next: " .. Who.Describe(Who.queue[1])
-      if Who.timedOut then text = "|cffffd100No answer from /who, click again.|r" end
+      if Who.timedOut then text = "|cffffd100No answer, click again.|r" end
     elseif Who.state == "done" then
       label = "New scan"
-      text = "Scan complete after " .. Who.stats.queries .. " searches."
+      text = "Done after " .. Who.stats.queries .. " searches."
       if Who.stats.truncated > 0 then
         text = text .. " " .. Who.stats.truncated .. " capped at 50."
       end
     else
       label = "Scan"
-      text = "Pick levels and classes, then click Scan."
+      text = ""
     end
     if ready > 0 then
       b:SetText(("%s (%d)"):format(label, math.ceil(ready)))
@@ -386,6 +389,17 @@ function UI.BuildFastInvite(parent, inset)
     return "Show contacted", ("Players whispered or invited in the last %d days are hidden. Players who declined always show."):format(JGH.DB().hideDays or 3)
   end)
 
+  view.SkipForeign = UI.CreateCheck(view, "Skip foreign language")
+  view.SkipForeign:SetPoint("LEFT", view.ShowContacted.Text or view.ShowContacted, "RIGHT", 12, 0)
+  view.SkipForeign:SetChecked(JGH.DB().skipForeign and true or false)
+  view.SkipForeign:SetScript("OnClick", function(self)
+    JGH.DB().skipForeign = self:GetChecked()
+    UpdateRows()
+  end)
+  UI.SetButtonTooltip(view.SkipForeign, function()
+    return "Skip foreign language", "Skips foreign language like Russian in the /who scan."
+  end)
+
   tbl = UI.CreateTable(view, COLUMNS, { title = "", width = ACTIONS_WIDTH }, 20, InitRow)
   tbl:SetPoint("TOPLEFT", inset, "TOPLEFT", 8, -42)
   tbl:SetPoint("BOTTOMRIGHT", inset, "BOTTOMRIGHT", -6, 6)
@@ -428,7 +442,7 @@ function UI.BuildFastInvite(parent, inset)
   view.Summary:SetPoint("BOTTOMLEFT", parent, "BOTTOMLEFT", 8, 7)
 
   view.Progress = UI.Text(view, "GameFontHighlightSmall")
-  view.Progress:SetPoint("LEFT", view.ShowContacted.Text or view.ShowContacted, "RIGHT", 16, 0)
+  view.Progress:SetPoint("LEFT", view.SkipForeign.Text or view.SkipForeign, "RIGHT", 16, 0)
   view.Progress:SetPoint("RIGHT", inset, "TOPRIGHT", -12, -19)
   view.Progress:SetJustifyH("RIGHT")
   view.Progress:SetWordWrap(false)

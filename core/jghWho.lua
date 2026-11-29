@@ -31,6 +31,19 @@ local function QueryText(q)
 end
 Who.QueryText = QueryText
 
+-- Any letter outside the Latin alphabet, like Cyrillic. Accented Latin such as å, ä, ö or é still passes.
+function Who.IsForeign(name)
+  for char in name:gmatch("[\192-\255][\128-\191]*") do
+    local b1, b2, b3 = char:byte(1, 3)
+    if b1 >= 0xF0 then return true end
+    local code = b1 < 0xE0 and (b1 % 32) * 64 + (b2 or 0) % 64
+      or (b1 % 16) * 4096 + ((b2 or 0) % 64) * 64 + (b3 or 0) % 64
+    -- U+1E00 to U+1EFF is more accented Latin.
+    if code >= 0x370 and (code < 0x1E00 or code > 0x1EFF) then return true end
+  end
+  return false
+end
+
 function Who.Describe(q)
   if not q then return "" end
   local text = q.min == q.max and ("Level " .. q.min) or ("Level " .. q.min .. "-" .. q.max)
