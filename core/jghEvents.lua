@@ -29,11 +29,12 @@ JGH.RegisterEvent("PLAYER_LOGIN", function()
   JGH.Dings.Init()
   JGH.Raids.Init()
   JGH.Loot.Init()
-  JGH.Options.Init()
   JGH.RequestRoster()
   JGH.CheckOfficer()
   CheckGuildReady()
   JGH.RetireOldAddOn()
+  -- Last, so a settings page error can't stop the guild setup above.
+  JGH.Options.Init()
 end)
 
 JGH.RegisterEvent("GUILD_ROSTER_UPDATE", CheckGuildReady)

@@ -30,6 +30,54 @@ function Options.Checkbox(page, key, name, default, tooltip, onChange)
   return setting, Settings.CreateCheckbox(page, setting, tooltip)
 end
 
+local ShowPlay
+
+local function PlayRow(row)
+  return row.data and row.data.OnEvaluateState == ShowPlay
+end
+
+-- Blizzard's row has a wide text button; ours shows a small play arrow instead.
+function ShowPlay(row)
+  local play = row.JemiPlay
+  if not play then
+    play = CreateFrame("Button", nil, row)
+    play:SetSize(28, 28)
+    play:SetPoint("LEFT", row.Checkbox, "RIGHT", 10, 0)
+    play:SetNormalTexture("Interface\\Buttons\\UI-SpellbookIcon-NextPage-Up")
+    play:SetPushedTexture("Interface\\Buttons\\UI-SpellbookIcon-NextPage-Down")
+    play:SetDisabledTexture("Interface\\Buttons\\UI-SpellbookIcon-NextPage-Disabled")
+    play:SetHighlightTexture("Interface\\Buttons\\UI-Common-MouseHilight", "ADD")
+    play:SetScript("OnClick", function()
+      if PlayRow(row) and row.data.OnButtonClick then row.data.OnButtonClick() end
+    end)
+    play:SetScript("OnEnter", function(self)
+      GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+      GameTooltip_SetTitle(GameTooltip, row.data and row.data.buttonText or "")
+      GameTooltip:Show()
+    end)
+    play:SetScript("OnLeave", GameTooltip_Hide)
+    row.JemiPlay = play
+    -- Rows are reused, so another addon's row gets its own button back.
+    hooksecurefunc(row, "Init", function(self)
+      local mine = PlayRow(self)
+      self.JemiPlay:SetShown(mine)
+      self.Button:SetShown(not mine)
+    end)
+  end
+  play:Show()
+  play:SetEnabled(row:IsEnabled())
+  row.Button:Hide()
+end
+
+-- A checkbox with a play arrow beside it; a plain checkbox on clients without that row.
+function Options.CheckboxWithPlay(page, key, name, default, tooltip, playText, onPlay, onChange)
+  if not CreateSettingsCheckboxWithButtonInitializer then return Options.Checkbox(page, key, name, default, tooltip, onChange) end
+  local setting = Register(page, key, Settings.VarType.Boolean, name, default, onChange)
+  local initializer = CreateSettingsCheckboxWithButtonInitializer(setting, playText, onPlay, ShowPlay, false, tooltip)
+  SettingsPanel:GetLayout(page):AddInitializer(initializer)
+  return setting, initializer
+end
+
 -- fmt turns the value into the text beside the slider, e.g. function(v) return v .. " sec" end.
 function Options.Slider(page, key, name, default, min, max, step, tooltip, fmt, onChange)
   local setting = Register(page, key, Settings.VarType.Number, name, default, onChange)
@@ -57,7 +105,7 @@ function Options.Dropdown(page, key, name, default, choices, tooltip, onChange)
 end
 
 function Options.Header(page, text)
-  Settings.GetLayout(page):AddInitializer(CreateSettingsListSectionHeaderInitializer(text))
+  SettingsPanel:GetLayout(page):AddInitializer(CreateSettingsListSectionHeaderInitializer(text))
 end
 
 local function AboutPanel()
@@ -97,4 +145,7 @@ function Options.Init()
   local _, from = Options.Slider(ding, "dingMinLevel", "Start from level", JGH.Dings.MIN_LEVEL, 2, 60, 1,
     "Guild members' level-ups below this level don't pop up.")
   Options.DependsOn(from, show, JGH.Dings.Enabled)
+  local _, mute = Options.CheckboxWithPlay(ding, "dingMute", "Mute popup sound", false,
+    "Popups still show, without playing a sound.", "Preview sound", JGH.UI.PlayToastSound)
+  Options.DependsOn(mute, show, JGH.Dings.Enabled)
 end

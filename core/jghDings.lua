@@ -38,6 +38,10 @@ function Dings.SetEnabled(on)
   JGH.DB().dings = on
 end
 
+function Dings.Muted()
+  return JGH.DB().dingMute == true
+end
+
 Dings.MIN_LEVEL = 15
 
 -- Level-ups below this stay quiet; professions always show.

@@ -198,6 +198,11 @@ local function SetEmblem(t, icon, atlas)
 end
 
 -- data: title, text, optional icon or atlas (else the guild tabard), optional button = { label, onClick(button) }.
+function UI.PlayToastSound()
+  local sound = SOUNDKIT and (SOUNDKIT.UI_DIG_SITE_COMPLETION_TOAST or SOUNDKIT.UI_EPICLOOT_TOAST)
+  if sound then PlaySound(sound) end
+end
+
 function UI.Toast(data)
   if #shown >= MAX_SHOWN then
     waiting[#waiting + 1] = data
@@ -223,8 +228,7 @@ function UI.Toast(data)
   t.Shine:Show()
   t.ShineIn:Play()
   Fade(t, STAY)
-  local sound = SOUNDKIT and (SOUNDKIT.UI_DIG_SITE_COMPLETION_TOAST or SOUNDKIT.UI_EPICLOOT_TOAST)
-  if sound then PlaySound(sound) end
+  if not data.silent then UI.PlayToastSound() end
 end
 
 local function Grats(d)
@@ -254,6 +258,7 @@ JGH.On("Ding", function(d)
     title = JGH.ColorName(d.name, d.class),
     text = JGH.Dings.Text(d),
     button = { label = "Grats", onClick = Grats(d) },
+    silent = JGH.Dings.Muted(),
   })
 end)
 
@@ -264,6 +269,7 @@ function UI.PreviewDing()
     atlas = ClassAtlas(class),
     title = JGH.ColorName(JGH.PlayerName(), class),
     text = "reached level 42 (preview)",
+    silent = JGH.Dings.Muted(),
     button = { label = "Grats", onClick = function(button) button:SetText("Sent!") button:Disable() end },
   })
 end

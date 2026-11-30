@@ -4,7 +4,11 @@ local Map = JGH.Map
 
 local SIZE = 18
 local RING = 1.5
-local FONT_SIZE = 10
+local STACK = 5
+local BUBBLE = 13
+local COUNT_SIZE = 9
+-- Arial Narrow digits sit centered; the default font's lean to one side.
+local COUNT_FONT = "Fonts\\ARIALN.TTF"
 local MASK = "Interface\\CharacterFrame\\TempPortraitAlphaMask"
 local TAXI = { Horde = 132268, Alliance = 132239 }
 local FALLBACK = { r = 0.2, g = 1, b = 0.4 }
@@ -230,23 +234,46 @@ local function PinClick(pin, button)
   end
 end
 
+-- One round class icon with its colored ring; a group shows two of them stacked.
+local function CreateFace(pin, layer)
+  local face = {}
+  face.Shadow = pin:CreateTexture(nil, "BACKGROUND", nil, layer)
+  face.Shadow:SetTexture(MASK)
+  face.Shadow:SetVertexColor(0, 0, 0, 0.85)
+  face.Ring = pin:CreateTexture(nil, "BACKGROUND", nil, layer + 1)
+  face.Ring:SetTexture(MASK)
+  face.Icon = pin:CreateTexture(nil, "BACKGROUND", nil, layer + 2)
+  local mask = pin:CreateMaskTexture()
+  mask:SetTexture(MASK, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+  mask:SetAllPoints(face.Icon)
+  face.Icon:AddMaskTexture(mask)
+  return face
+end
+
+local function ShowFace(face, shown)
+  face.Shadow:SetShown(shown)
+  face.Ring:SetShown(shown)
+  face.Icon:SetShown(shown)
+end
+
 local function CreatePin(canvas)
   local pin = CreateFrame("Button", nil, canvas)
   pin:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-  pin.Shadow = pin:CreateTexture(nil, "BACKGROUND", nil, -1)
-  pin.Shadow:SetTexture(MASK)
-  pin.Shadow:SetVertexColor(0, 0, 0, 0.85)
-  pin.Ring = pin:CreateTexture(nil, "BACKGROUND")
-  pin.Ring:SetAllPoints()
-  pin.Ring:SetTexture(MASK)
-  pin.Icon = pin:CreateTexture(nil, "ARTWORK")
-  pin.Mask = pin:CreateMaskTexture()
-  pin.Mask:SetTexture(MASK, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
-  pin.Mask:SetAllPoints(pin.Icon)
-  pin.Icon:AddMaskTexture(pin.Mask)
-  pin.Count = pin:CreateFontString(nil, "OVERLAY")
-  pin.Count:SetPoint("CENTER")
+  pin.Back = CreateFace(pin, -6)
+  pin.Front = CreateFace(pin, -3)
   pin.Badge = pin:CreateTexture(nil, "OVERLAY", nil, 1)
+  pin.BubbleRing = pin:CreateTexture(nil, "OVERLAY", nil, 2)
+  pin.BubbleRing:SetTexture(MASK)
+  pin.BubbleRing:SetVertexColor(CLUSTER.r, CLUSTER.g, CLUSTER.b)
+  pin.Bubble = pin:CreateTexture(nil, "OVERLAY", nil, 3)
+  pin.Bubble:SetTexture(MASK)
+  pin.Bubble:SetVertexColor(0.08, 0.08, 0.08)
+  pin.Count = pin:CreateFontString(nil, "OVERLAY")
+  pin.Count:SetDrawLayer("OVERLAY", 4)
+  pin.Count:SetAllPoints(pin.Bubble)
+  pin.Count:SetJustifyH("CENTER")
+  pin.Count:SetJustifyV("MIDDLE")
+  pin.Count:SetTextColor(1, 1, 1)
   pin:SetScript("OnEnter", PinEnter)
   pin:SetScript("OnLeave", PinLeave)
   pin:SetScript("OnHide", function(self)
@@ -269,45 +296,66 @@ local function SetBadge(pin, instance, scale)
   end
   pin.Badge:SetSize(BADGE / scale, BADGE / scale)
   pin.Badge:ClearAllPoints()
-  pin.Badge:SetPoint("CENTER", pin, "BOTTOMRIGHT")
+  pin.Badge:SetPoint("CENTER", pin.Front.Ring, "BOTTOMRIGHT")
   pin.Badge:Show()
+end
+
+-- A dark edge keeps yellow and white class colors visible on the map.
+local function PlaceFace(face, pin, size, dx, dy, scale)
+  local ring = RING / scale
+  face.Ring:ClearAllPoints()
+  face.Ring:SetSize(size, size)
+  face.Ring:SetPoint("CENTER", pin, "CENTER", dx, dy)
+  face.Shadow:ClearAllPoints()
+  face.Shadow:SetPoint("TOPLEFT", face.Ring, -1 / scale, 1 / scale)
+  face.Shadow:SetPoint("BOTTOMRIGHT", face.Ring, 1 / scale, -1 / scale)
+  face.Icon:ClearAllPoints()
+  face.Icon:SetPoint("TOPLEFT", face.Ring, ring, -ring)
+  face.Icon:SetPoint("BOTTOMRIGHT", face.Ring, -ring, ring)
+end
+
+local function SetFace(face, m)
+  local class = ClassOf(m)
+  local color = (class and RAID_CLASS_COLORS[class]) or FALLBACK
+  face.Ring:SetVertexColor(color.r, color.g, color.b)
+  local taxi = m.taxi and TAXI[UnitFactionGroup("player") or ""]
+  if taxi then
+    face.Icon:SetTexture(taxi)
+    face.Icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+  elseif class then
+    face.Icon:SetAtlas("classicon-" .. class:lower())
+  else
+    face.Icon:SetColorTexture(color.r, color.g, color.b)
+  end
 end
 
 -- Sized against the canvas scale so pins look the same at every zoom.
 local function SetupPin(pin, list, scale)
   pin.list = list
-  local size, ring = SIZE / scale, RING / scale
+  local size = SIZE / scale
+  local group = #list > 1
+  local shift = group and STACK / 2 / scale or 0
   pin:SetSize(size, size)
+  PlaceFace(pin.Front, pin, size, shift, -shift, scale)
+  SetFace(pin.Front, list[1])
+  ShowFace(pin.Back, group)
+  pin.BubbleRing:SetShown(group)
+  pin.Bubble:SetShown(group)
+  pin.Count:SetShown(group)
+  if group then
+    PlaceFace(pin.Back, pin, size, -shift, shift, scale)
+    SetFace(pin.Back, list[2])
+    local bubble, edge = BUBBLE / scale, 1.5 / scale
+    pin.BubbleRing:SetSize(bubble, bubble)
+    pin.BubbleRing:ClearAllPoints()
+    pin.BubbleRing:SetPoint("CENTER", pin.Front.Ring, "TOPRIGHT", -2 / scale, -2 / scale)
+    pin.Bubble:ClearAllPoints()
+    pin.Bubble:SetPoint("TOPLEFT", pin.BubbleRing, edge, -edge)
+    pin.Bubble:SetPoint("BOTTOMRIGHT", pin.BubbleRing, -edge, edge)
+    pin.Count:SetFont(COUNT_FONT, COUNT_SIZE / scale, "")
+    pin.Count:SetText(#list > 99 and "99+" or #list)
+  end
   SetBadge(pin, list[1].instance, scale)
-  -- A dark edge keeps yellow and white class colors visible on the map.
-  pin.Shadow:ClearAllPoints()
-  pin.Shadow:SetPoint("TOPLEFT", -1 / scale, 1 / scale)
-  pin.Shadow:SetPoint("BOTTOMRIGHT", 1 / scale, -1 / scale)
-  pin.Icon:ClearAllPoints()
-  pin.Icon:SetPoint("TOPLEFT", ring, -ring)
-  pin.Icon:SetPoint("BOTTOMRIGHT", -ring, ring)
-  pin.Count:SetFont(STANDARD_TEXT_FONT, FONT_SIZE / scale, "OUTLINE")
-  if #list > 1 then
-    pin.Ring:SetVertexColor(CLUSTER.r, CLUSTER.g, CLUSTER.b)
-    pin.Icon:SetColorTexture(0.08, 0.08, 0.08)
-    pin.Count:SetText(#list)
-    pin.Count:Show()
-    return
-  end
-  pin.Count:Hide()
-  local m = list[1]
-  local class = ClassOf(m)
-  local color = (class and RAID_CLASS_COLORS[class]) or FALLBACK
-  pin.Ring:SetVertexColor(color.r, color.g, color.b)
-  local taxi = m.taxi and TAXI[UnitFactionGroup("player") or ""]
-  if taxi then
-    pin.Icon:SetTexture(taxi)
-    pin.Icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
-  elseif class then
-    pin.Icon:SetAtlas("classicon-" .. class:lower())
-  else
-    pin.Icon:SetColorTexture(color.r, color.g, color.b)
-  end
 end
 
 local pinLevel
