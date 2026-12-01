@@ -399,8 +399,33 @@ local function Cluster(points, size)
   return groups
 end
 
--- Members inside line up above their entrance, closest row first, instead of merging into one pin.
-local function InsideSlots(group, scale, out)
+local doorMap, doorList
+
+-- Entrance icons the open map draws itself; read again each time the map opens, as that data can come late.
+local function MapDoors(mapID)
+  if mapID == doorMap then return doorList end
+  doorMap, doorList = mapID, {}
+  local EJ = C_EncounterJournal
+  local ok, list = pcall(EJ and EJ.GetDungeonEntrancesForMap or error, mapID)
+  for _, e in ipairs(ok and type(list) == "table" and list or {}) do
+    if e.position then doorList[#doorList + 1] = { e.position:GetXY() } end
+  end
+  return doorList
+end
+
+-- Zoomed out there's no entrance icon to keep clear, so the stack sits right on the spot.
+local function IconAt(mapID, x, y, width, height, reach)
+  local cvar = C_CVar and C_CVar.GetCVarBool or GetCVarBool
+  if cvar and cvar("showDungeonEntrancesOnMap") == false then return false end
+  for _, d in ipairs(MapDoors(mapID)) do
+    local dx, dy = d[1] * width - x, d[2] * height - y
+    if dx * dx + dy * dy < reach * reach then return true end
+  end
+  return false
+end
+
+-- Members inside line up at their entrance, closest row first, instead of merging into one pin.
+local function InsideSlots(group, scale, out, lifted)
   local list = group.list
   table.sort(list, function(a, b)
     if a.instance.name ~= b.instance.name then return a.instance.name < b.instance.name end
@@ -414,7 +439,7 @@ local function InsideSlots(group, scale, out)
     items[MAX_INSIDE] = rest
   end
   local ex, ey = group.x, group.y
-  local step, lift = (SIZE + 9) / scale, LIFT / scale
+  local step, lift = (SIZE + 9) / scale, lifted and LIFT / scale or 0
   for i, item in ipairs(items) do
     local row = math.floor((i - 1) / ROW)
     local inRow = math.min(ROW, #items - row * ROW)
@@ -488,7 +513,9 @@ local function Draw()
     end
     local slots = Cluster(points, SIZE / scale)
     -- Entrances this close share one stack, like the ones inside Blackrock Mountain.
-    for _, g in ipairs(Cluster(inside, 2 * SIZE / scale)) do InsideSlots(g, scale, slots) end
+    for _, g in ipairs(Cluster(inside, 2 * SIZE / scale)) do
+      InsideSlots(g, scale, slots, IconAt(mapID, g.x, g.y, width, height, SIZE / scale))
+    end
     local level = PinLevel(canvas)
     for _, g in ipairs(slots) do
       count = count + 1
@@ -534,6 +561,7 @@ end
 
 local function OnMapShown()
   dirty = true
+  doorMap = nil
   local m = focus and not focus.start and Map.Get(focus.name)
   if m and WorldMapFrame:GetMapID() ~= m.mapID then WorldMapFrame:SetMapID(m.mapID) end
 end

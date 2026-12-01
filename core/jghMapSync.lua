@@ -56,7 +56,7 @@ end
 
 local function OwnPosition()
   local mapID = C_Map.GetBestMapForUnit("player")
-  if not mapID or JGH.IsSecret(mapID) then return end
+  if not mapID or JGH.IsSecret(mapID) or not Map.Outdoor(mapID) then return end
   local pos = C_Map.GetPlayerMapPosition(mapID, "player")
   if not pos then return end
   local x, y = pos:GetXY()
@@ -73,6 +73,27 @@ function Map.WorldPos(mapID, x, y)
   vec:SetXY(x, y)
   local ok, continent, pos = pcall(C_Map.GetWorldPosFromMapPos, mapID, vec)
   if ok and continent and pos then return continent, pos.x, pos.y end
+end
+
+local outdoor = {}
+
+-- An instance's own map has its own coordinates, which land somewhere random on the world map.
+function Map.Outdoor(mapID)
+  if outdoor[mapID] ~= nil then return outdoor[mapID] end
+  local info = C_Map.GetMapInfo(mapID)
+  if not info then return true end
+  local top, up = mapID, info
+  while up and up.mapType and up.mapType > Enum.UIMapType.Continent and up.parentMapID and up.parentMapID > 0 do
+    top = up.parentMapID
+    up = C_Map.GetMapInfo(top)
+  end
+  local mine, theirs = Map.WorldPos(mapID, 0.5, 0.5), Map.WorldPos(top, 0.5, 0.5)
+  if mine and theirs then
+    outdoor[mapID] = mine == theirs
+  else
+    outdoor[mapID] = info.mapType ~= Enum.UIMapType.Dungeon
+  end
+  return outdoor[mapID]
 end
 
 -- Only for instances the game has no entrance for.
@@ -151,7 +172,7 @@ end
 
 -- The game's own entrance wins over where someone happened to stand when the loading screen started.
 local function Entrance(instanceID, name, mapID, x, y)
-  if mapID and mapID <= 0 then mapID = nil end
+  if mapID and (mapID <= 0 or not Map.Outdoor(mapID)) then mapID = nil end
   local list = GameDoors(instanceID, name)
   if list then
     local door = Nearest(list, mapID, x, y)
@@ -159,7 +180,7 @@ local function Entrance(instanceID, name, mapID, x, y)
   end
   if mapID then return mapID, x, y end
   local e = WalkedIn()[instanceID]
-  if e then return e[1], e[2], e[3] end
+  if e and Map.Outdoor(e[1]) then return e[1], e[2], e[3] end
 end
 
 local function InstanceKind()
@@ -277,6 +298,11 @@ local function Store(name, source, mapID, x, y, level, class, taxi, instance, pl
     if not mapID then return Remove(name) end
   end
   if not mapID or mapID <= 0 or not x or not y or x < 0 or x > 1 or y < 0 or y > 1 then return end
+  -- MapUtils sends spots inside instances; the pin goes until they're back out, unless ours knows the entrance.
+  if not Map.Outdoor(mapID) then
+    if Map.members[name] and Map.members[name].source == source then Remove(name) end
+    return
+  end
   local now = GetTime()
   local m = Map.members[name]
   -- Ours carries more, so a MapUtils copy of the same player never replaces a fresh one.
