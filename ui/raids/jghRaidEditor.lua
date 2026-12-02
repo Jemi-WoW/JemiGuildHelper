@@ -102,15 +102,16 @@ local function SignedUp()
   return set
 end
 
-local function ToggleItems(owner, kind)
+local function ToggleItems(owner, kind, resume)
   UI.ToggleItemPicker(owner, {
     raid = form.raid,
     title = KINDS[kind] .. ": pick the item",
+    resume = resume,
     onPick = function(item, boss)
       UI.PickMember(owner, function(name)
         form.res[#form.res + 1] = { k = kind, i = item.id, b = boss, n = name }
         UpdateReserves()
-      end, SignedUp())
+      end, SignedUp(), nil, function() ToggleItems(owner, kind, true) end)
     end,
     reserved = function()
       local out = {}

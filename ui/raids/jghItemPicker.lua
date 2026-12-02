@@ -60,6 +60,7 @@ local function Click(row)
       return
     end
     local onPick = opts.onPick
+    items.resume = { search = items.Search:GetText(), scroll = items.List.ScrollBox:GetScrollPercentage() }
     if not opts.stay then items:Hide() end
     onPick(d.item, d.boss)
   elseif d.remove then
@@ -163,9 +164,11 @@ local function Build()
   end)
   items:SetScript("OnHide", function(self) self.Search:ClearFocus() end)
   items:Hide()
+  UI.RegisterPopup(items)
 end
 
--- o: raid, title, onPick(item, boss), optional reserved() -> { { r, remove } }, canPick() -> ok, reason, status(), stay, above.
+-- o: raid, title, onPick(item, boss), optional reserved() -> { { r, remove } }, canPick() -> ok, reason, status(), stay, above,
+-- resume to come back to the search and scroll spot of the last pick.
 function UI.ToggleItemPicker(owner, o)
   if not items then Build() end
   if items:IsShown() and items.owner == owner then
@@ -188,9 +191,12 @@ function UI.ToggleItemPicker(owner, o)
   else
     items:SetPoint("TOPLEFT", owner, "BOTTOMLEFT", 0, -2)
   end
-  items.Search:SetText("")
+  local resume = o.resume and items.resume
+  items.Search:SetText(resume and resume.search or "")
+  UI.ClosePopups(items)
   items:Show()
   Refresh()
+  if resume then items.List.ScrollBox:SetScrollPercentage(resume.scroll, true) end
   items.Search:SetFocus()
 end
 

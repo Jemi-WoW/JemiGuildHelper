@@ -108,7 +108,7 @@ function Raids.ShowItemTooltip(tooltip, id)
   end
   if C_Item and C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(id) end
   tooltip:SetText(("|c%s%s|r"):format(Raids.ItemColor(id), Raids.ItemName(id)))
-  tooltip:AddLine("Item information unknown", 0.6, 0.6, 0.6)
+  tooltip:AddLine("Stats hidden until someone loots it.", 0.6, 0.6, 0.6)
 end
 
 -- A tooltip still showing an item refreshes once the game sends its data.

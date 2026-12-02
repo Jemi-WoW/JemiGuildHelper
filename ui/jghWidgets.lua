@@ -236,6 +236,29 @@ local function Members(filter, first)
   return out
 end
 
+-- One dropdown-style popup at a time, Blizzard's menus included, so lists never stack on each other.
+local popups = {}
+
+function UI.RegisterPopup(frame)
+  popups[#popups + 1] = frame
+end
+
+local function HidePopups(keep)
+  for _, p in ipairs(popups) do
+    if p ~= keep and p:IsShown() then p:Hide() end
+  end
+end
+
+function UI.ClosePopups(keep)
+  HidePopups(keep)
+  local manager = Menu and Menu.GetManager and Menu.GetManager()
+  if manager and manager.CloseMenus then manager:CloseMenus() end
+end
+
+if EventRegistry then
+  EventRegistry:RegisterCallback("MenuProxy.OnShow", function() HidePopups() end, popups)
+end
+
 local function Pick(name, guest)
   local owner, onPick = picker.owner, picker.onPick
   picker:Hide()
@@ -313,9 +336,25 @@ local function BuildPicker()
   })
   picker:SetBackdropColor(0.05, 0.05, 0.05, 1)
   picker:SetBackdropBorderColor(0.6, 0.6, 0.6, 1)
+  picker.Back = CreateFrame("Button", nil, picker)
+  picker.Back:SetSize(24, 24)
+  picker.Back:SetPoint("TOPLEFT", 8, -6)
+  picker.Back:SetNormalTexture("Interface\\Buttons\\UI-SpellbookIcon-PrevPage-Up")
+  picker.Back:SetPushedTexture("Interface\\Buttons\\UI-SpellbookIcon-PrevPage-Down")
+  picker.Back:SetHighlightTexture("Interface\\Buttons\\UI-Common-MouseHilight", "ADD")
+  picker.Back:SetScript("OnClick", function()
+    local back = picker.onBack
+    picker:Hide()
+    back()
+  end)
+  picker.Back:SetScript("OnEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    GameTooltip_SetTitle(GameTooltip, "Back")
+    GameTooltip:Show()
+  end)
+  picker.Back:SetScript("OnLeave", GameTooltip_Hide)
   picker.Search = CreateFrame("EditBox", nil, picker, "SearchBoxTemplate")
   picker.Search:SetHeight(20)
-  picker.Search:SetPoint("TOPLEFT", 14, -8)
   picker.Search:SetPoint("TOPRIGHT", -10, -8)
   picker.Search:HookScript("OnTextChanged", Refresh)
   picker.Search:SetScript("OnEscapePressed", function() picker:Hide() end)
@@ -337,22 +376,32 @@ local function BuildPicker()
   end)
   picker:SetScript("OnHide", function(self)
     self.Search:ClearFocus()
-    self.owner, self.onPick, self.first, self.allowGuest = nil, nil, nil, nil
+    self.owner, self.onPick, self.first, self.allowGuest, self.onBack = nil, nil, nil, nil, nil
   end)
   picker:Hide()
+  UI.RegisterPopup(picker)
 end
 
-local function TogglePicker(owner, onPick, first, allowGuest)
+local function TogglePicker(owner, onPick, first, allowGuest, onBack)
   if not picker then BuildPicker() end
   if picker:IsShown() and picker.owner == owner then
     picker:Hide()
     return
   end
   JGH.RequestRoster()
-  picker.owner, picker.onPick, picker.first, picker.allowGuest = owner, onPick, first, allowGuest
+  picker.owner, picker.onPick, picker.first, picker.allowGuest, picker.onBack = owner, onPick, first, allowGuest, onBack
+  picker.Back:SetShown(onBack ~= nil)
+  picker.Search:ClearAllPoints()
+  picker.Search:SetPoint("TOPRIGHT", -10, -8)
+  if onBack then
+    picker.Search:SetPoint("LEFT", picker.Back, "RIGHT", 8, 0)
+  else
+    picker.Search:SetPoint("TOPLEFT", 14, -8)
+  end
   picker:ClearAllPoints()
   picker:SetPoint("TOPLEFT", owner, "BOTTOMLEFT", 0, -2)
   picker.Search:SetText("")
+  UI.ClosePopups(picker)
   picker:Show()
   Refresh()
   picker.Search:SetFocus()
@@ -381,7 +430,8 @@ function UI.CreateMemberPicker(parent, width, onPick)
   return dd
 end
 
--- Opens the member list under anchor; onPick(name, guest). allowGuest offers typed names from outside the guild.
-function UI.PickMember(anchor, onPick, first, allowGuest)
-  TogglePicker(anchor, onPick, first, allowGuest)
+-- Opens the member list under anchor; onPick(name, guest). allowGuest offers typed names from outside the guild,
+-- onBack adds a back arrow to the list it came from.
+function UI.PickMember(anchor, onPick, first, allowGuest, onBack)
+  TogglePicker(anchor, onPick, first, allowGuest, onBack)
 end
