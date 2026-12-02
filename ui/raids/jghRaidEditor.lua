@@ -169,6 +169,19 @@ local function SetupSize(dd)
   end)
 end
 
+local function CloseLabel(mins)
+  if mins == 0 then return "At raid start" end
+  return mins == 60 and "1 hour before" or mins .. " min before"
+end
+
+local function SetupClose(dd)
+  dd:SetupMenu(function(_, root)
+    for _, mins in ipairs(Raids.CLOSE_BEFORE) do
+      root:CreateRadio(CloseLabel(mins), function() return form.close == mins end, function() form.close = mins end)
+    end
+  end)
+end
+
 local function SetupDay(dd)
   dd:SetupMenu(function(_, root)
     Scroll(root)
@@ -247,12 +260,13 @@ local function Save()
     leader = leader ~= "" and leader or JGH.PlayerName(),
     res = form.res,
     srMax = form.srMax,
+    close = form.close,
     tanks = ed.Tanks:GetNumber(),
     healers = ed.Healers:GetNumber(),
     title = ed.Title:GetText(),
     desc = ed.Desc:GetText(),
   })
-  JGH.DB().raidLast = { raid = form.raid, hour = form.hour, min = form.min }
+  JGH.DB().raidLast = { raid = form.raid, hour = form.hour, min = form.min, close = form.close }
   ed:Hide()
   if id and ed.onSaved then ed.onSaved(id) end
 end
@@ -274,17 +288,21 @@ function UI.BuildRaidEditor(parent, onSaved)
   ed.Heading:SetPoint("TOPLEFT", 16, -12)
 
   Label("Raid", 16, -34)
-  ed.Raid = Dropdown(230, 16, -46)
+  ed.Raid = Dropdown(204, 16, -46)
   SetupRaid(ed.Raid)
   ed.MapButton = UI.CreateRaidMapButton(ed, function() return Raids.Info(form.raid) end)
   ed.MapButton:SetPoint("LEFT", ed.Raid, "RIGHT", 6, 0)
-  Label("Size", 290, -34)
-  ed.Size = Dropdown(110, 290, -46)
+  Label("Size", 260, -34)
+  ed.Size = Dropdown(110, 260, -46)
   SetupSize(ed.Size)
+  Label("Sign-ups close", 380, -34)
+  ed.CloseAt = Dropdown(136, 380, -46)
+  SetupClose(ed.CloseAt)
   ed.Note = UI.Text(ed, "GameFontHighlightSmall")
-  ed.Note:SetPoint("LEFT", ed.Size, "RIGHT", 12, 0)
-  ed.Note:SetPoint("RIGHT", -16, 0)
-  ed.Note:SetJustifyH("LEFT")
+  ed.Note:SetPoint("LEFT", ed.Heading, "RIGHT", 12, 0)
+  ed.Note:SetPoint("RIGHT", -18, 0)
+  ed.Note:SetJustifyH("RIGHT")
+  ed.Note:SetWordWrap(false)
 
   Label("Day", 16, -76)
   ed.Day = Dropdown(180, 16, -88)
@@ -402,6 +420,7 @@ function UI.OpenRaidEditor(ev)
     local t = date("*t", ev.start)
     form.id, form.raid, form.size = ev.id, ev.raid, ev.size
     form.day, form.hour, form.min = t, t.hour, t.min - t.min % 5
+    form.close = ev.close or 0
     ed.Title:SetText(ev.title or "")
     ed.Leader:SetMember(ev.leader ~= "" and ev.leader or JGH.PlayerName())
     ed.Desc:SetText(ev.desc or "")
@@ -412,6 +431,7 @@ function UI.OpenRaidEditor(ev)
     form.raid = last.raid or Raids.LIST[1].key
     form.size = Raids.Info(form.raid).size
     form.hour, form.min = last.hour or 19, last.min or 30
+    form.close = last.close or 0
     local today = date("*t")
     local passed = today.hour * 60 + today.min >= form.hour * 60 + form.min
     form.day = Noon(passed and 1 or 0)
@@ -422,7 +442,7 @@ function UI.OpenRaidEditor(ev)
     ed.Heading:SetText("Plan a raid")
   end
   ed.Error:SetText("")
-  for _, dd in ipairs({ ed.Raid, ed.Size, ed.Day, ed.Min }) do dd:GenerateMenu() end
+  for _, dd in ipairs({ ed.Raid, ed.Size, ed.CloseAt, ed.Day, ed.Min }) do dd:GenerateMenu() end
   UpdateClock()
   if ev then
     ed.Tanks:SetNumber(ev.tanks or 0)

@@ -1,8 +1,8 @@
 ## Interface: 16001
-## Title: <|cff00ff00Jemi Guild Helper|r> v0.6.6
+## Title: <|cff00ff00Jemi Guild Helper|r> v0.6.7
 ## Notes: Guild recruiting and a guild crafters directory inside the Guild & Communities window - by Jemi
 ## Author: Jamie/Jemi
-## Version: 0.6.6
+## Version: 0.6.7
 ## Category: Jemi
 ## IconTexture: Interface\AddOns\JemiGuildHelper\externals\img\JemiGuildHelperIcon.tga
 ## SavedVariables: JemiGuildHelperDB
@@ -32,6 +32,7 @@ core/jghCraftSync.lua
 core/jghMapSync.lua
 core/jghDings.lua
 core/jghRaids.lua
+core/jghRaidGuests.lua
 core/jghRaidLoot.lua
 core/jghLoot.lua
 core/jghVersion.lua

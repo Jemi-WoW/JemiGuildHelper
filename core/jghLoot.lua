@@ -97,9 +97,14 @@ end
 -- The planned raid you're inside right now: started up to 8 hours ago or starting within 2.
 function Loot.CurrentRaid()
   local now, best = JGH.Now(), nil
-  for _, ev in ipairs(JGH.Raids.List()) do
+  local function Check(ev)
     if ev.start <= now + RAID_BEFORE and ev.start >= now - RAID_AFTER and (not best or ev.start > best.start)
       and JGH.Raids.InsideRaid(ev.raid) then best = ev end
+  end
+  for _, ev in ipairs(JGH.Raids.List()) do Check(ev) end
+  -- A raid running longer than planned keeps its reserves until an officer finishes it.
+  for _, ev in ipairs(JGH.Raids.Archived()) do
+    if not ev.arch then Check(ev) end
   end
   return best
 end

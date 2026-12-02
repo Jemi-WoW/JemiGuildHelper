@@ -268,8 +268,9 @@ local function Pick(name, guest)
 end
 
 -- Typed names get capitals like in-game names.
+-- Per word, so an accented first letter doesn't push the capital onto the next one.
 local function NameCase(text)
-  return (strtrim(text):gsub("%s+", " "):gsub("(%a)([%w']*)", function(a, b) return a:upper() .. b:lower() end))
+  return (strtrim(text):gsub("%s+", " "):gsub("%S+", function(w) return w:sub(1, 1):upper() .. w:sub(2):lower() end))
 end
 
 local function PickerRow(row, data)

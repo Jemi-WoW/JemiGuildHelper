@@ -362,6 +362,11 @@ end
 
 -- Opens Guild & Communities on our page without calling Communities methods.
 function JGH.OpenPage(key, tabIndex)
+  -- Outside a guild only guest raids are left, shown in a window of their own.
+  if not IsInGuild() and (key == nil or key == "raids") then
+    UI.ToggleRaidsWindow(true)
+    return
+  end
   if InCombatLockdown() then
     openAfterCombat = { key, tabIndex }
     UIErrorsFrame:AddExternalErrorMessage(ERR_NOT_IN_COMBAT)
@@ -389,7 +394,9 @@ function JGH.OpenPage(key, tabIndex)
 end
 
 function JGH.TogglePage()
-  if GF.IsShown() and cf:IsShown() then
+  if not IsInGuild() then
+    UI.ToggleRaidsWindow()
+  elseif GF.IsShown() and cf:IsShown() then
     HideUIPanel(cf)
   else
     JGH.OpenPage()

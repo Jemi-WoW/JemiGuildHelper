@@ -5,6 +5,7 @@ local Raids = JGH.Raids
 local LIST_WIDTH = 210
 local ENTRY_HEIGHT = 16
 local HEADER_HEIGHT = 22
+local ROW_HEIGHT = 56
 local GAP = 6
 local BUTTON_WIDTH = 74
 local READY = "Interface\\RaidFrame\\ReadyCheck-Ready"
@@ -21,6 +22,13 @@ local SECTIONS = {
 local LOOT_ICON = "Interface\\Icons\\INV_Misc_Bag_07"
 local KIND_TAGS = { H = "|cffff8040HR|r", S = "|cff40ff40SR|r" }
 local KIND_NAMES = { H = "Hard reserve", S = "Soft reserve" }
+local PHASES = {
+  open = { name = "Sign-ups open", r = 0.35, g = 0.7, b = 1, tip = "You can sign up, change your sign-up and pick soft reserves." },
+  closed = { name = "Sign-ups closed", r = 1, g = 0.55, b = 0.15, tip = "The raid hasn't started yet. Ask an officer if you need to change your sign-up." },
+  live = { name = "Raid live", r = 0.25, g = 1, b = 0.25, tip = "The raid is going on right now." },
+  done = { name = "Finished", r = 0.6, g = 0.6, b = 0.6, tip = "This raid is over." },
+  archived = { name = "Archived", r = 0.6, g = 0.6, b = 0.6, tip = "An officer archived this raid before it started." },
+}
 
 local view
 local selected
@@ -76,12 +84,48 @@ function UI.CreateRaidMapButton(parent, getInfo)
   return b
 end
 
-local function Countdown(ts)
-  local d = ts - JGH.Now()
-  if d <= 0 then return d > -3 * 3600 and "started" or ("started " .. JGH.TimeAgo(ts)) end
-  if d < 3600 then return ("in %dm"):format(math.ceil(d / 60)) end
-  if d < 86400 then return ("in %dh %dm"):format(math.floor(d / 3600), math.floor(d % 3600 / 60)) end
-  return ("in %dd %dh"):format(math.floor(d / 86400), math.floor(d % 86400 / 3600))
+local function Span(d)
+  -- Minutes round up, so the last one never reads 0m.
+  local m = math.ceil(d / 60)
+  if m < 60 then return ("%dm"):format(m) end
+  if m < 1440 then return ("%dh %dm"):format(math.floor(m / 60), m % 60) end
+  return ("%dd %dh"):format(math.floor(m / 1440), math.floor(m % 1440 / 60))
+end
+
+-- What happens next, shown next to the phase.
+local function PhaseTimes(ev, phase)
+  local now = JGH.Now()
+  local starts = ev.start - now
+  if phase == "open" then
+    local closes = Raids.ClosesAt(ev) - now
+    if closes >= starts then return "raid starts in " .. Span(starts) end
+    return ("sign-ups close in %s, raid in %s"):format(Span(closes), Span(starts))
+  end
+  if phase == "closed" then return "raid starts in " .. Span(starts) end
+  if phase == "live" then
+    return ("started %s, sign-ups %s"):format(JGH.TimeAgo(ev.start), Raids.IsOpen(ev) and "open" or "closed")
+  end
+  if phase == "done" then return "started " .. JGH.TimeAgo(ev.start) end
+  return ""
+end
+
+local function PhaseTooltip(owner, anchor, ev)
+  local phase = Raids.Phase(ev)
+  local p = PHASES[phase]
+  GameTooltip:SetOwner(owner, anchor)
+  GameTooltip_SetTitle(GameTooltip, Raids.Title(ev))
+  if ev.host then GameTooltip:AddLine(("Hosted by <%s>, you're a guest."):format(ev.host), 0.53, 0.8, 1) end
+  GameTooltip:AddLine(p.name, p.r, p.g, p.b)
+  GameTooltip:AddLine(p.tip, 1, 1, 1, true)
+  if phase == "live" then
+    GameTooltip:AddLine(Raids.IsOpen(ev) and "Sign-ups were reopened." or "Sign-ups are closed.", 1, 1, 1)
+  elseif phase == "open" then
+    GameTooltip:AddLine("Sign-ups close: " .. Raids.When(Raids.ClosesAt(ev)), 0.8, 0.8, 0.8)
+  end
+  if phase == "open" or phase == "closed" then
+    GameTooltip:AddLine("Raid starts: " .. Raids.When(ev.start), 0.8, 0.8, 0.8)
+  end
+  GameTooltip:Show()
 end
 
 local WRAP = 60
@@ -140,19 +184,24 @@ local function InitRow(row, data)
     UI.StyleRow(row)
     row.Icon = row:CreateTexture(nil, "ARTWORK")
     row.Icon:SetSize(30, 30)
-    row.Icon:SetPoint("LEFT", 6, 0)
+    row.Icon:SetPoint("LEFT", 8, 0)
     row.Icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
     row.Title = UI.CreateCell(row, "GameFontNormal")
-    row.Title:SetPoint("TOPLEFT", 44, -6)
-    row.Title:SetPoint("TOPRIGHT", -46, -6)
+    row.Host = UI.CreateCell(row, "GameFontHighlightSmall")
+    row.Host:SetPoint("TOPLEFT", 44, -17)
+    row.Host:SetPoint("TOPRIGHT", -8, -17)
+    row.Host:SetTextColor(0.53, 0.8, 1)
     row.When = UI.CreateCell(row, "GameFontHighlightSmall")
-    row.When:SetPoint("BOTTOMLEFT", 44, 7)
-    row.When:SetPoint("BOTTOMRIGHT", -26, 7)
+    row.Phase = UI.CreateCell(row, "GameFontHighlightSmall")
+    row.Edge = row:CreateTexture(nil, "ARTWORK")
+    row.Edge:SetPoint("TOPLEFT", 0, -1)
+    row.Edge:SetPoint("BOTTOMLEFT", 0, 1)
+    row.Edge:SetWidth(4)
     row.Count = UI.CreateCell(row, "GameFontHighlightSmall", "RIGHT")
-    row.Count:SetPoint("TOPRIGHT", -8, -7)
+    row.Count:SetPoint("TOPRIGHT", -8, -8)
     row.Mine = row:CreateTexture(nil, "ARTWORK")
     row.Mine:SetSize(14, 14)
-    row.Mine:SetPoint("BOTTOMRIGHT", -8, 6)
+    row.Mine:SetPoint("BOTTOMRIGHT", -8, 3)
     row.Selected = row:CreateTexture(nil, "BACKGROUND", nil, 1)
     row.Selected:SetTexture("Interface\\FriendsFrame\\UI-FriendsFrame-HighlightBar")
     row.Selected:SetBlendMode("ADD")
@@ -161,13 +210,30 @@ local function InitRow(row, data)
       PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
       Select(self.ev.id)
     end)
+    row:SetScript("OnEnter", function(self) PhaseTooltip(self, "ANCHOR_RIGHT", self.ev) end)
+    row:SetScript("OnLeave", GameTooltip_Hide)
   end
   local ev = data.ev
   row.ev = ev
   row.Icon:SetTexture(Raids.Info(ev.raid).icon)
+  -- Guest raids squeeze in a fourth line for the guild.
+  local title, when, phaseY = -7, -23, -37
+  if ev.host then title, when, phaseY = -3, -29, -41 end
+  row.Title:SetPoint("TOPLEFT", 44, title)
+  row.Title:SetPoint("TOPRIGHT", -46, title)
+  row.When:SetPoint("TOPLEFT", 44, when)
+  row.When:SetPoint("TOPRIGHT", -8, when)
+  row.Phase:SetPoint("TOPLEFT", 44, phaseY)
+  row.Phase:SetPoint("TOPRIGHT", -26, phaseY)
   row.Title:SetText(Raids.Title(ev))
-  local started = ev.start <= JGH.Now()
-  row.When:SetText(started and ("|cff888888" .. When(ev.start) .. "|r") or When(ev.start))
+  row.Host:SetText(ev.host and "<" .. ev.host .. ">" or "")
+  local phase = Raids.Phase(ev)
+  local p, over = PHASES[phase], phase == "done" or phase == "archived"
+  row.When:SetText(over and ("|cff888888" .. When(ev.start) .. "|r") or When(ev.start))
+  row.Phase:SetText(p.name)
+  row.Phase:SetTextColor(p.r, p.g, p.b)
+  row.Edge:SetColorTexture(p.r, p.g, p.b, 0.9)
+  row.Icon:SetDesaturated(over)
   local c = Raids.Counts(ev)
   row.Count:SetText(("%d/%d"):format(c.going, ev.size or 0))
   local mine = Raids.Mine(ev)
@@ -179,28 +245,29 @@ end
 -- Roster ----------------------------------------------------------------
 
 local function EntryTooltip(e)
-  local d = e.data
+  local d, ev = e.data, Selected()
   GameTooltip:SetOwner(e, "ANCHOR_RIGHT")
   GameTooltip_SetTitle(GameTooltip, JGH.ColorName(d.name, d.s.c))
   local role = Raids.ROLE_NAMES[d.s.role or ""]
   GameTooltip:AddLine(table.concat({ role or "", ClassName(d.s.c) }, " "), 1, 1, 1)
   GameTooltip:AddLine(Raids.STATUS_NAMES[d.s.st] or "", 1, 0.82, 0)
-  if d.s.g then GameTooltip:AddLine("Guest, not in the guild", 0.6, 0.6, 0.6) end
+  if d.s.g then
+    GameTooltip:AddLine(ev and ev.host and ("Guest, not in <%s>"):format(ev.host) or "Guest, not in the guild", 0.6, 0.6, 0.6)
+  end
   if d.s.note and d.s.note ~= "" then GameTooltip:AddLine("\"" .. d.s.note .. "\"", 0.9, 0.9, 0.9, true) end
   if (d.s.at or 0) > 0 then GameTooltip:AddLine("Signed up " .. When(d.s.at), 0.5, 0.5, 0.5) end
-  local ev = Selected()
   for _, r in ipairs(ev and Raids.Reserves(ev, d.name) or {}) do
     GameTooltip:AddLine(("%s: |c%s%s|r"):format(KIND_NAMES[r.k], Raids.ItemColor(r.i), Raids.ItemName(r.i)), 1, 0.82, 0)
   end
   GameTooltip:AddLine(" ")
-  GameTooltip:AddLine(JGH.IsOfficer() and "Right-click to move or remove them." or "Right-click for more.", 0.6, 0.6, 0.6)
+  GameTooltip:AddLine(Raids.CanManage(ev) and "Right-click to move or remove them." or "Right-click for more.", 0.6, 0.6, 0.6)
   GameTooltip:Show()
 end
 
 local function EntryMenu(e)
   local d, ev = e.data, Selected()
   if not ev then return end
-  if not JGH.IsOfficer() then return UI.NameMenu(e, d.name, d.s.c) end
+  if not Raids.CanManage(ev) then return UI.NameMenu(e, d.name, d.s.c) end
   MenuUtil.CreateContextMenu(e, function(_, root)
     root:CreateTitle(JGH.ColorName(d.name, d.s.c))
     local other = d.name ~= JGH.PlayerName()
@@ -398,7 +465,7 @@ local function LayoutRoster(ev)
   local width = view.Scroll:GetWidth()
   if width <= 0 then return end
   view.Content:SetWidth(width)
-  local canAdd = JGH.IsOfficer() and not Raids.IsArchived(ev)
+  local canAdd = Raids.CanManage(ev) and not Raids.IsArchived(ev)
   local groups = { T = {}, H = {}, M = {}, R = {} }
   local others = { bench = {}, tent = {}, absent = {} }
   for _, d in ipairs(Raids.Signups(ev)) do
@@ -424,9 +491,9 @@ local function LayoutRoster(ev)
     end)
     top = math.max(top, h)
   end
-  top = top + 20
+  top = top + 12
   view.Divider:ClearAllPoints()
-  view.Divider:SetPoint("TOPLEFT", view.Content, "TOPLEFT", 0, -(top - 10))
+  view.Divider:SetPoint("TOPLEFT", view.Content, "TOPLEFT", 0, -(top - 6))
   view.Divider:SetPoint("RIGHT", view.Content, "RIGHT", 0, 0)
   colWidth = (width - GAP * 2) / 3
   local bottom = 0
@@ -545,7 +612,7 @@ end
 local function UpdateBar(ev)
   local _, class = UnitClass("player")
   local mine = Raids.Mine(ev)
-  local open = Raids.IsOpen(ev) or JGH.IsOfficer()
+  local open = Raids.IsOpen(ev) or Raids.CanManage(ev)
   for role, b in pairs(view.RoleButtons) do
     local can = Raids.CanRole(class, role)
     b:SetEnabled(open and can)
@@ -593,9 +660,6 @@ local function UpdateDescription(ev)
   local desc = ev.desc or ""
   local has = desc ~= ""
   view.DescBox:SetShown(has)
-  view.Scroll:ClearAllPoints()
-  view.Scroll:SetPoint("TOPLEFT", has and view.DescBox or view.Icon, "BOTTOMLEFT", 2, has and -10 or -21)
-  view.Scroll:SetPoint("BOTTOMRIGHT", -30, 66)
   if has then view.Desc:SetText((desc:gsub("%s*\n%s*", "  "))) end
 end
 
@@ -611,15 +675,33 @@ local function Announce()
     Raids.Title(ev), ev.size or 0, When(ev.start), c.going, ev.size or 0), "GUILD")
 end
 
+-- The phase's color, except while editing: the editor on top brings its own yellow one.
+local function UpdateOutline()
+  local ev = Selected()
+  local p = ev and not view.Editor:IsShown() and PHASES[Raids.Phase(ev)] or PHASES.done
+  view.Detail:SetBackdropBorderColor(p.r, p.g, p.b, 0.9)
+end
+
+local function UpdateBanner(ev)
+  local phase = Raids.Phase(ev)
+  local p, b = PHASES[phase], view.Banner
+  b.Tint:SetColorTexture(p.r, p.g, p.b, 0.2)
+  b.Edge:SetColorTexture(p.r, p.g, p.b, 0.9)
+  b.Text:SetText(p.name:upper())
+  b.Text:SetTextColor(p.r, p.g, p.b)
+  b.Times:SetText(PhaseTimes(ev, phase))
+end
+
 local function UpdateDetail()
+  UpdateOutline()
   local ev = Selected()
   local officer = JGH.IsOfficer()
   local editing = view.Editor:IsShown()
   view.NewButton:SetShown(officer and not archive)
-  if not officer or not ev then
+  if not ev or not Raids.CanManage(ev) then
     ShowOfficerButtons({})
   elseif Raids.IsArchived(ev) then
-    ShowOfficerButtons(ev.arch and { view.RestoreButton, view.DeleteButton } or { view.DeleteButton })
+    ShowOfficerButtons(ev.arch and not Raids.IsOver(ev) and { view.RestoreButton, view.DeleteButton } or { view.DeleteButton })
   else
     ShowOfficerButtons({ view.EditButton, view.AnnounceButton, view.CloseButton, view.ArchiveButton })
   end
@@ -632,32 +714,49 @@ local function UpdateDetail()
       view.Empty.Sub:SetText(any and "" or "Finished and archived raids show up here.")
     else
       view.Empty.Text:SetText(any and "Pick a raid on the left." or "No raids planned yet.")
-      view.Empty.Sub:SetText(officer and not any and "Click New Raid to plan one." or "")
+      local sub = (any and "") or (officer and "Click New Raid to plan one.")
+        or (not IsInGuild() and "When a guild adds you to a raid, it shows up here.") or ""
+      view.Empty.Sub:SetText(sub)
     end
     return
   end
+  UpdateBanner(ev)
   local info = Raids.Info(ev.raid)
   view.Icon:SetTexture(info.icon)
   view.Title:SetText(Raids.Title(ev))
   local sub = { (ev.raid == "other" and "Raid" or info.name), (ev.size or 0) .. " players" }
   if info.where then sub[#sub + 1] = info.where end
   view.Sub:SetText(table.concat(sub, "  -  "))
-  local state = (Raids.IsArchived(ev) and "  |cff888888Archived|r") or (ev.closed and "  |cffff6060Sign-ups closed|r") or ""
-  view.When:SetText(("%s  |cffaaaaaa(%s)|r%s"):format(Raids.When(ev.start, true), Countdown(ev.start), state))
+  -- A long title gets cut off before the host does.
+  view.Host:SetText(ev.host and ("Hosted by <%s>"):format(ev.host) or "")
+  view.Title:SetPoint("RIGHT", ev.host and view.Host or view.Count, "LEFT", -10, 0)
+  view.When:SetText(Raids.When(ev.start))
   view.MapButton:SetShown(info.map ~= nil)
   view.Leader:SetText("Leader: |cffffffff" .. (ev.leader ~= "" and ev.leader or ev.by or "?") .. "|r")
   UpdateDescription(ev)
   local c = Raids.Counts(ev)
   local over = c.going > (ev.size or 0)
   view.Count:SetText((over and "|cffff6060%d|r/%d" or "%d/%d"):format(c.going, ev.size or 0))
-  view.CloseButton:SetText(ev.closed and "Reopen" or "Close")
+  view.CloseButton:SetText(Raids.IsOpen(ev) and "Close" or "Reopen")
+  view.ArchiveButton:SetText(Raids.Phase(ev) == "live" and "Finish" or "Archive")
   LayoutRoster(ev)
   UpdateBar(ev)
 end
 
+local function CurrentList()
+  return archive and Raids.Archived() or Raids.List()
+end
+
+local function ListPhases(list)
+  local parts = {}
+  for _, ev in ipairs(list) do parts[#parts + 1] = ev.id .. Raids.Phase(ev) end
+  return table.concat(parts, ",")
+end
+
 function UI.UpdateRaids()
   if not view or not view:IsShown() then return end
-  local list = archive and Raids.Archived() or Raids.List()
+  local list = CurrentList()
+  view.phases = ListPhases(list)
   local rows, found = {}, false
   for _, ev in ipairs(list) do
     rows[#rows + 1] = { ev = ev }
@@ -681,11 +780,10 @@ function UI.ShowRaid(id)
   UI.UpdateRaids()
 end
 
-local function BuildDetail(inset)
+local function BuildDetail()
   local d = UI.CreateBox(view, nil)
   view.Detail = d
   d:SetPoint("TOPLEFT", view.ListBox, "TOPRIGHT", 14, 0)
-  d:SetPoint("BOTTOMRIGHT", inset, "BOTTOMRIGHT", -14, 12)
   d:SetBackdropColor(0, 0, 0, 0.7)
 
   view.Empty = CreateFrame("Frame", nil, d)
@@ -698,12 +796,36 @@ local function BuildDetail(inset)
   local b = CreateFrame("Frame", nil, d)
   view.Body = b
   b:SetAllPoints()
+  local banner = CreateFrame("Frame", nil, b)
+  view.Banner = banner
+  banner:SetPoint("TOPLEFT", 4, -4)
+  banner:SetPoint("TOPRIGHT", -4, -4)
+  banner:SetHeight(20)
+  banner:EnableMouse(true)
+  banner.Tint = banner:CreateTexture(nil, "BACKGROUND")
+  banner.Tint:SetAllPoints()
+  banner.Edge = banner:CreateTexture(nil, "BORDER")
+  banner.Edge:SetPoint("TOPLEFT")
+  banner.Edge:SetPoint("BOTTOMLEFT")
+  banner.Edge:SetWidth(4)
+  banner.Text = UI.Text(banner, "GameFontNormalLarge")
+  banner.Text:SetPoint("LEFT", 12, 0)
+  banner.Times = UI.Text(banner, "GameFontHighlight")
+  banner.Times:SetPoint("LEFT", banner.Text, "RIGHT", 10, 0)
+  banner.Times:SetPoint("RIGHT", -8, 0)
+  banner.Times:SetJustifyH("RIGHT")
+  banner.Times:SetWordWrap(false)
+  banner:SetScript("OnEnter", function(self)
+    local ev = Selected()
+    if ev then PhaseTooltip(self, "ANCHOR_TOP", ev) end
+  end)
+  banner:SetScript("OnLeave", GameTooltip_Hide)
   view.Icon = b:CreateTexture(nil, "ARTWORK")
   view.Icon:SetSize(36, 36)
-  view.Icon:SetPoint("TOPLEFT", 10, -10)
+  view.Icon:SetPoint("TOPLEFT", 10, -29)
   view.Icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
   view.Count = UI.Text(b, "GameFontNormalHuge")
-  view.Count:SetPoint("TOPRIGHT", -12, -8)
+  view.Count:SetPoint("TOPRIGHT", -12, -27)
   view.CountLabel = UI.Text(b, "GameFontDisableSmall", "signed up")
   view.CountLabel:SetPoint("TOPRIGHT", view.Count, "BOTTOMRIGHT", 0, -1)
   -- Leader sits under the count, where the header has room to spare.
@@ -712,7 +834,9 @@ local function BuildDetail(inset)
   view.Leader:SetJustifyH("RIGHT")
   view.Title = UI.Text(b, "GameFontNormalLarge")
   view.Title:SetPoint("TOPLEFT", view.Icon, "TOPRIGHT", 8, 0)
-  view.Title:SetPoint("RIGHT", view.Count, "LEFT", -10, 0)
+  view.Host = UI.Text(b, "GameFontNormalSmall")
+  view.Host:SetPoint("RIGHT", view.Count, "LEFT", -12, 0)
+  view.Host:SetTextColor(0.53, 0.8, 1)
   view.Title:SetJustifyH("LEFT")
   view.Title:SetWordWrap(false)
   view.Sub = UI.Text(b, "GameFontDisableSmall")
@@ -725,12 +849,11 @@ local function BuildDetail(inset)
   view.MapButton:SetPoint("LEFT", view.Sub, "RIGHT", 6, 0)
   view.When = UI.Text(b, "GameFontHighlight")
   view.When:SetPoint("TOPLEFT", view.Sub, "BOTTOMLEFT", 0, -3)
-  -- One slim line so the sign-ups get the room; hovering shows the full text.
+  -- Fills the gap between date and leader so the sign-ups get the room; hovering shows the full text.
   view.DescBox = CreateFrame("Frame", nil, b)
-  -- Clears the date line under the title with a little room to spare.
-  view.DescBox:SetPoint("TOPLEFT", view.Icon, "BOTTOMLEFT", -2, -17)
-  view.DescBox:SetPoint("RIGHT", -10, 0)
-  view.DescBox:SetHeight(20)
+  view.DescBox:SetPoint("TOPLEFT", view.When, "TOPRIGHT", 10, 0)
+  view.DescBox:SetPoint("RIGHT", view.Leader, "LEFT", -10, 0)
+  view.DescBox:SetHeight(15)
   view.DescBox:EnableMouse(true)
   local tint = view.DescBox:CreateTexture(nil, "BACKGROUND")
   tint:SetAllPoints()
@@ -743,17 +866,18 @@ local function BuildDetail(inset)
   view.DescIcon = view.DescBox:CreateTexture(nil, "ARTWORK")
   view.DescIcon:SetTexture("Interface\\Icons\\INV_Misc_Note_01")
   view.DescIcon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
-  view.DescIcon:SetSize(14, 14)
-  view.DescIcon:SetPoint("LEFT", 7, 0)
+  view.DescIcon:SetSize(12, 12)
+  view.DescIcon:SetPoint("LEFT", 5, 0)
   view.Desc = UI.Text(view.DescBox, "GameFontHighlightSmall")
-  view.Desc:SetPoint("LEFT", view.DescIcon, "RIGHT", 6, 0)
-  view.Desc:SetPoint("RIGHT", -6, 0)
+  view.Desc:SetPoint("LEFT", view.DescIcon, "RIGHT", 4, 0)
+  view.Desc:SetPoint("RIGHT", -4, 0)
   view.Desc:SetJustifyH("LEFT")
   view.Desc:SetWordWrap(false)
   view.DescBox:SetScript("OnEnter", function(self)
     local ev = Selected()
     if not ev or (ev.desc or "") == "" then return end
-    GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+    -- Opens upward, so it never covers the sign-ups.
+    GameTooltip:SetOwner(self, "ANCHOR_TOP")
     GameTooltip_SetTitle(GameTooltip, Raids.Title(ev))
     for _, line in ipairs(WrapLines(ev.desc)) do GameTooltip:AddLine(line ~= "" and line or " ", 1, 1, 1) end
     GameTooltip:Show()
@@ -835,8 +959,8 @@ local function BuildDetail(inset)
   view.Note:SetScript("OnEnterPressed", view.Note.ClearFocus)
 
   view.Scroll = CreateFrame("ScrollFrame", nil, b)
-  view.Scroll:SetPoint("TOPLEFT", view.Leader, "BOTTOMLEFT", 0, -10)
-  view.Scroll:SetPoint("BOTTOMRIGHT", -30, 66)
+  view.Scroll:SetPoint("TOPLEFT", view.Icon, "BOTTOMLEFT", 2, -15)
+  view.Scroll:SetPoint("BOTTOMRIGHT", -30, 58)
   view.ScrollBar = CreateFrame("EventFrame", nil, b, "MinimalScrollBar")
   view.ScrollBar:SetPoint("TOPLEFT", view.Scroll, "TOPRIGHT", 8, 0)
   view.ScrollBar:SetPoint("BOTTOMLEFT", view.Scroll, "BOTTOMRIGHT", 8, 0)
@@ -868,15 +992,13 @@ local function OfficerButton(text, width, onClick)
   return btn
 end
 
-function UI.BuildRaids(parent, inset)
+local function Build(parent)
   view = CreateFrame("Frame", nil, parent)
   view:SetAllPoints(parent)
 
   view.ListBox = UI.CreateBox(view, "Raids")
-  view.ListBox:SetPoint("TOPLEFT", inset, "TOPLEFT", 14, -26)
-  view.ListBox:SetPoint("BOTTOMLEFT", inset, "BOTTOMLEFT", 14, 12)
   view.ListBox:SetWidth(LIST_WIDTH)
-  view.List = UI.CreateTable(view.ListBox, { { title = "", width = 0 } }, nil, 46, InitRow)
+  view.List = UI.CreateTable(view.ListBox, { { title = "", width = 0 } }, nil, ROW_HEIGHT, InitRow)
   view.List:SetPoint("TOPLEFT", 6, -6)
   view.List:SetPoint("BOTTOMRIGHT", -6, 34)
   view.List.Header:Hide()
@@ -897,7 +1019,7 @@ function UI.BuildRaids(parent, inset)
   view.NewButton = OfficerButton("New Raid", 90, function() UI.OpenRaidEditor(nil) end)
   view.NewButton:SetPoint("BOTTOMRIGHT", view.ListBox, "TOPRIGHT", 0, 1)
 
-  BuildDetail(inset)
+  BuildDetail()
 
   view.DeleteButton = OfficerButton(DELETE or "Delete", 74, function(self)
     local ev = Selected()
@@ -915,7 +1037,7 @@ function UI.BuildRaids(parent, inset)
   view.DeleteButton:SetPoint("BOTTOMRIGHT", view.Detail, "TOPRIGHT", 0, 1)
   view.CloseButton = OfficerButton("Close", 74, function()
     local ev = Selected()
-    if ev then Raids.SetClosed(ev.id, not ev.closed) end
+    if ev then Raids.SetClosed(ev.id, Raids.IsOpen(ev)) end
   end)
   view.CloseButton:SetPoint("RIGHT", view.DeleteButton, "LEFT", -2, 0)
   view.AnnounceButton = OfficerButton("Announce", 84, Announce)
@@ -933,7 +1055,11 @@ function UI.BuildRaids(parent, inset)
     if ev then Raids.SetArchived(ev.id, true) end
   end)
   UI.SetButtonTooltip(view.ArchiveButton, function()
-    return "Archive", "Moves it to Archived raids at the bottom of the list. Finished raids go there on their own."
+    local ev = Selected()
+    if ev and Raids.Phase(ev) == "live" then
+      return "Finish the raid", "Marks it as finished for everyone and moves it to Archived raids. It does this on its own 6 hours after the start."
+    end
+    return "Archive", "Moves it to Archived raids at the bottom of the list."
   end)
   view.RestoreButton = OfficerButton("Restore", 74, function()
     local ev = Selected()
@@ -954,6 +1080,7 @@ function UI.BuildRaids(parent, inset)
   view.Editor:HookScript("OnShow", function()
     view.Body:Hide()
     view.Empty:Hide()
+    UpdateOutline()
   end)
   view.Editor:HookScript("OnHide", function() UI.UpdateRaids() end)
 
@@ -962,16 +1089,20 @@ function UI.BuildRaids(parent, inset)
     selected = selected or JGH.DB().raidSelected
     UI.UpdateRaids()
     Raids.Ask()
+    JGH.Fire("RaidsOpened")
   end)
   view:SetScript("OnHide", function()
     Disarm()
     view.Editor:Hide()
     view.Note:ClearFocus()
   end)
-  -- Keeps countdowns current while the tab is open.
+  -- Keeps countdowns current while the tab is open; a new phase shows within a second.
   view:SetScript("OnUpdate", function(self, elapsed)
     self.elapsed = (self.elapsed or 0) + elapsed
-    if self.elapsed < 30 then return end
+    self.checked = (self.checked or 0) + elapsed
+    if self.checked < 1 then return end
+    self.checked = 0
+    if self.elapsed < 30 and self.phases == ListPhases(CurrentList()) then return end
     self.elapsed = 0
     UI.UpdateRaids()
   end)
@@ -979,7 +1110,45 @@ function UI.BuildRaids(parent, inset)
   JGH.On("OfficerChanged", UI.UpdateRaids)
   -- Built hidden, so the first Show runs OnShow and fills everything in.
   view:Hide()
+end
+
+-- One raid view, moved between the guild page and the window for players outside a guild.
+function UI.MountRaids(parent, inset)
+  if not view then Build(parent) end
+  if view:GetParent() ~= parent then view:SetParent(parent) end
+  view:ClearAllPoints()
+  view:SetAllPoints(parent)
+  view.ListBox:ClearAllPoints()
+  view.ListBox:SetPoint("TOPLEFT", inset, "TOPLEFT", 14, -26)
+  view.ListBox:SetPoint("BOTTOMLEFT", inset, "BOTTOMLEFT", 14, 12)
+  view.Detail:SetPoint("BOTTOMRIGHT", inset, "BOTTOMRIGHT", -14, 12)
+  view.Editor:SetFrameLevel(view.Detail:GetFrameLevel() + 20)
+  view:Show()
   return view
+end
+
+local window
+
+function UI.ToggleRaidsWindow(show)
+  if not window then
+    window = CreateFrame("Frame", "JemiGuildHelperRaidsFrame", UIParent, "ButtonFrameTemplate")
+    window:SetSize(814, 426)
+    window:SetPoint("CENTER", 0, 40)
+    window:SetToplevel(true)
+    window:SetClampedToScreen(true)
+    window:SetMovable(true)
+    window:EnableMouse(true)
+    window:RegisterForDrag("LeftButton")
+    window:SetScript("OnDragStart", window.StartMoving)
+    window:SetScript("OnDragStop", window.StopMovingOrSizing)
+    window:SetTitle(JGH.TITLE .. ": Raids")
+    window:SetPortraitToAsset(JGH.ICON_TEXTURE)
+    tinsert(UISpecialFrames, window:GetName())
+    window:HookScript("OnShow", function(self) UI.MountRaids(self, self.Inset) end)
+    window:Hide()
+  end
+  if show == nil then show = not window:IsShown() end
+  window:SetShown(show)
 end
 
 local ADD_TARGETS = {
@@ -1009,7 +1178,10 @@ if Menu and Menu.ModifyMenu then
       local name = data and data.name
       if not JGH.IsOfficer() or type(name) ~= "string" or JGH.IsSecret(name) or name == "" then return end
       name = JGH.StripRealm(name)
-      local raids = Raids.List()
+      local raids = {}
+      for _, ev in ipairs(Raids.List()) do
+        if Raids.CanManage(ev) then raids[#raids + 1] = ev end
+      end
       if name == JGH.PlayerName() or #raids == 0 then return end
       local class = ContextClass(data, name)
       root:CreateDivider()

@@ -5,14 +5,16 @@ local Raids = {}
 JGH.Raids = Raids
 
 local PREFIX = "JGHRaid"
+local GUEST_PREFIX = "JGHGuest"
 local PROTO = "1"
-local BURST = 6
+local MSG_MAX = 250
+local FRESH_FOR = 30
 local MAX_QUEUE = 800
 local DESC_CHUNK = 180
 local DESC_MAX = 360
 local NOTE_MAX = 40
 local TITLE_MAX = 40
-local DONE_AFTER = 12 * 3600
+local DONE_AFTER = 6 * 3600
 local KEEP_ARCHIVE = 60 * 86400
 local KEEP_DELETED = 14 * 86400
 local ASK_GAP = 30
@@ -32,6 +34,8 @@ Raids.LIST = {
   { key = "other", name = "Other", size = 20, icon = "Interface\\Icons\\INV_Misc_QuestionMark" },
 }
 Raids.SIZES = { 10, 20, 40 }
+-- Minutes before the start that sign-ups can close; 0 keeps them open until it starts.
+Raids.CLOSE_BEFORE = { 0, 60, 30, 20, 15, 10, 5, 4, 3, 2, 1 }
 Raids.DESC_MAX = DESC_MAX
 -- Tanks and healers to aim for per size; officers can change them per raid.
 Raids.TARGETS = { [10] = { 2, 3 }, [20] = { 3, 5 }, [40] = { 3, 10 } }
@@ -51,7 +55,13 @@ Raids.CLASS_ROLES = {
 }
 Raids.STATUS_NAMES = { ["in"] = "Signed up", late = "Late", tent = "Tentative", bench = "Bench", absent = "Absent" }
 
-local queue, tokens = {}, BURST
+-- The game allows bursts of 10 and whispers outside instances freely; guests get their own lane so nobody waits on guild traffic.
+local lanes = {
+  GUILD = { prefix = PREFIX, queue = {}, tokens = 6, burst = 6, rate = 1 },
+  WHISPER = { prefix = GUEST_PREFIX, queue = {}, tokens = 10, burst = 10, rate = 3 },
+}
+local flushing
+local fresh = {}
 local pendingDesc, replying, queries = {}, {}, {}
 local lastAsk = -math.huge
 local reminded = {}
@@ -82,6 +92,14 @@ local function Store()
   return g.raids
 end
 Raids.Store = Store
+
+-- Other guilds' raids this character was added to as a guest; never mixed into or synced with the guild's own.
+local function GuestStore()
+  local c = JGH.CharDB()
+  c.guestRaids = c.guestRaids or {}
+  return c.guestRaids
+end
+Raids.GuestStore = GuestStore
 
 local function Changed()
   JGH.Fire("RaidsChanged")
@@ -132,8 +150,8 @@ function Raids.Time(ts)
   return ("%d:%02d %s"):format((t.hour - 1) % 12 + 1, t.min, t.hour < 12 and "AM" or "PM")
 end
 
-function Raids.When(ts, long)
-  return date(long and "%A %d %B" or "%a %d %b", ts) .. ", " .. Raids.Time(ts)
+function Raids.When(ts)
+  return date("%a %d %b", ts) .. ", " .. Raids.Time(ts)
 end
 
 function Raids.RolesFor(class)
@@ -144,28 +162,73 @@ function Raids.CanRole(class, role)
   return Raids.RolesFor(class):find(role, 1, true) ~= nil
 end
 
+-- Case is ignored, so a guest typed in lowercase still finds their own raid.
+function Raids.FindSignup(ev, name)
+  if type(name) ~= "string" or not ev.signups then return end
+  if ev.signups[name] then return name, ev.signups[name] end
+  local low = name:lower()
+  for key, s in pairs(ev.signups) do
+    if key:lower() == low then return key, s end
+  end
+end
+
+-- A guest raid shows while this character is on it or left it themselves, unless their own guild has the real one.
+local function GuestShown(ev)
+  if (ev.v or 0) == 0 or ev.del or not ev.host or not (Raids.Mine(ev) or ev.left) then return false end
+  local own = Store()
+  return ev.host ~= GetGuildInfo("player") and not (own and own[ev.id])
+end
+
 function Raids.Get(id)
   local store = Store()
   local ev = store and store[id]
   if ev and (ev.v or 0) > 0 and not ev.del then return ev end
+  ev = GuestStore()[id]
+  if ev and GuestShown(ev) then return ev end
 end
 
--- Sign-ups close when the raid starts; officers can still sort people after that.
+-- A guest raid takes nothing but its guest's own sign-up, even from an officer of another guild.
+function Raids.CanManage(ev)
+  return JGH.IsOfficer() and not (ev and ev.host)
+end
+
+-- When sign-ups close on their own.
+function Raids.ClosesAt(ev)
+  return (ev.start or 0) - (ev.close or 0) * 60
+end
+
+-- ev.open is an officer reopening them after the start.
 function Raids.IsOpen(ev)
-  return not ev.closed and not Raids.IsArchived(ev) and (ev.start or 0) > JGH.Now()
+  return not ev.closed and not Raids.IsArchived(ev) and (ev.open or Raids.ClosesAt(ev) > JGH.Now())
 end
 
--- Archived by an officer, or done: half a day after it started.
+-- Long enough after the start that the raid ends on its own.
+function Raids.IsOver(ev)
+  return (ev.start or 0) + DONE_AFTER <= JGH.Now()
+end
+
 function Raids.IsArchived(ev)
-  return ev.arch or (ev.start or 0) + DONE_AFTER <= JGH.Now()
+  return ev.arch or Raids.IsOver(ev)
+end
+
+-- open, closed, live or done; archived is one put away before it ever started.
+function Raids.Phase(ev)
+  local start = ev.start or 0
+  if Raids.IsArchived(ev) then return ev.arch and (ev.v or 0) < start and "archived" or "done" end
+  if start <= JGH.Now() then return "live" end
+  return Raids.IsOpen(ev) and "open" or "closed"
 end
 
 local function Collect(archived)
   local out, now = {}, JGH.Now()
+  local function Add(ev)
+    if (ev.start or 0) + KEEP_ARCHIVE > now and (Raids.IsArchived(ev) and true or false) == archived then out[#out + 1] = ev end
+  end
   for _, ev in pairs(Store() or {}) do
-    if (ev.v or 0) > 0 and not ev.del and (ev.start or 0) + KEEP_ARCHIVE > now and (Raids.IsArchived(ev) and true or false) == archived then
-      out[#out + 1] = ev
-    end
+    if (ev.v or 0) > 0 and not ev.del then Add(ev) end
+  end
+  for _, ev in pairs(GuestStore()) do
+    if GuestShown(ev) then Add(ev) end
   end
   return out
 end
@@ -240,28 +303,66 @@ function Raids.Mine(ev)
   if s and s.st ~= "x" then return s end
 end
 
-local function Queue(msg)
-  if msg and #queue < MAX_QUEUE then queue[#queue + 1] = msg end
-end
+local whispered = {}
 
-local function Send(msg)
-  local ok, result = pcall(C_ChatInfo.SendAddonMessage, PREFIX, msg, "GUILD")
+local function Send(channel, lane, item)
+  if item.target then whispered[item.target:lower()] = GetTime() end
+  local ok, result = pcall(C_ChatInfo.SendAddonMessage, lane.prefix, item.msg, channel, item.target)
   if not ok then return true end
   -- 3 and 8 are throttles and 11 is a combat lockdown; those retry.
   return result ~= 3 and result ~= 8 and result ~= 11
 end
 
-local function Pump()
-  tokens = math.min(BURST, tokens + 1)
-  while tokens >= 1 and #queue > 0 do
-    if not IsInGuild() then
-      wipe(queue)
-      break
+local function Flush()
+  flushing = nil
+  for channel, lane in pairs(lanes) do
+    local queue = lane.queue
+    while lane.tokens >= 1 and #queue > 0 do
+      -- Guild messages are dropped once out of the guild; whispers to guests still go.
+      if channel == "WHISPER" or IsInGuild() then
+        if not Send(channel, lane, queue[1]) then break end
+        lane.tokens = lane.tokens - 1
+      end
+      table.remove(queue, 1)
     end
-    if not Send(queue[1]) then break end
-    table.remove(queue, 1)
-    tokens = tokens - 1
   end
+end
+
+local function Pump()
+  for _, lane in pairs(lanes) do lane.tokens = math.min(lane.burst, lane.tokens + lane.rate) end
+  Flush()
+end
+
+-- Parts of an older edit that are still waiting; a newer one makes them pointless.
+local function DropEvent(id, target)
+  local queue = lanes[target and "WHISPER" or "GUILD"].queue
+  for i = #queue, 1, -1 do
+    if queue[i].event == id and queue[i].target == target then table.remove(queue, i) end
+  end
+end
+
+-- target makes it an addon whisper; a waiting message with the same key is replaced, so only the latest state goes out.
+local function Queue(msg, target, key, event)
+  local queue = lanes[target and "WHISPER" or "GUILD"].queue
+  if key then
+    for _, item in ipairs(queue) do
+      if item.key == key and item.target == target then
+        item.msg = msg
+        return
+      end
+    end
+  end
+  if not msg or #queue >= MAX_QUEUE then return end
+  queue[#queue + 1] = { msg = msg, target = target, key = key, event = event }
+  if flushing then return end
+  flushing = true
+  C_Timer.After(0, Flush)
+end
+
+-- Whispers to someone offline make the game say so in chat; those lines get hidden.
+function Raids.WhisperedRecently(name)
+  local at = type(name) == "string" and whispered[name:lower()]
+  return at and GetTime() - at < 10 or false
 end
 
 local function Join(...)
@@ -288,15 +389,17 @@ local function ReserveChunks(ev)
   return chunks
 end
 
-local function QueueEvent(ev)
+local function QueueEvent(ev, target)
   local desc = EscapeDesc(ev.desc or "")
   local chunks = {}
   for i = 1, #desc, DESC_CHUNK do chunks[#chunks + 1] = desc:sub(i, i + DESC_CHUNK - 1) end
   local res = ReserveChunks(ev)
+  DropEvent(ev.id, target)
   Queue(Join("E", ev.id, ev.v, ev.del and 1 or 0, ev.raid or "", ev.size or 0, ev.start or 0, ev.leader or "",
-    ev.by or "", ev.tanks or 0, ev.healers or 0, ev.closed and 1 or 0, ev.title or "", #chunks, ev.arch and 1 or 0, #res, ev.srMax or 1))
-  for i, chunk in ipairs(chunks) do Queue(Join("D", ev.id, ev.v, i, #chunks, chunk)) end
-  for i, chunk in ipairs(res) do Queue(Join("L", ev.id, ev.v, i, #res, chunk)) end
+    ev.by or "", ev.tanks or 0, ev.healers or 0, ev.closed and 1 or ev.open and 2 or 0, ev.title or "", #chunks, ev.arch and 1 or 0, #res, ev.srMax or 1,
+    ev.close or 0), target, nil, ev.id)
+  for i, chunk in ipairs(chunks) do Queue(Join("D", ev.id, ev.v, i, #chunks, chunk), target, nil, ev.id) end
+  for i, chunk in ipairs(res) do Queue(Join("L", ev.id, ev.v, i, #res, chunk), target, nil, ev.id) end
 end
 
 -- A player's own soft reserves ride along with their sign-up as "item:boss;item:boss".
@@ -315,12 +418,42 @@ local function DecodeSoft(text)
   return #out > 0 and out or nil
 end
 
-local function QueueSignup(id, name, s)
-  Queue(Join("S", id, name, s.v, s.st, s.role or "", s.c or "", s.at or 0, s.note or "", EncodeSoft(s.sr), s.g and 1 or ""))
+local function SignupKey(id, name)
+  return id .. "|" .. name
+end
+
+-- kind G is a guest sending their own sign-up, R the host's answer to it, with the version it answers.
+local function QueueSignup(id, name, s, target, kind, answers)
+  local msg = Join(kind or "S", id, name, s.v, s.st, s.role or "", s.c or "", s.at or 0, s.note or "", EncodeSoft(s.sr), s.g and 1 or "", answers)
+  Queue(msg, target, (kind or "S") .. SignupKey(id, name))
 end
 
 local function QueueSignups(ev)
   for name, s in pairs(ev.signups or {}) do QueueSignup(ev.id, name, s) end
+end
+
+-- Guests get several sign-ups per message, so a full roster arrives within seconds.
+local function QueueRoster(ev, target)
+  local head = Join("M", ev.id)
+  local msg = head
+  for name, s in pairs(ev.signups or {}) do
+    local rec = table.concat({ name, B36(s.v), s.st, s.role or "", s.c or "", B36(s.at), s.note or "", EncodeSoft(s.sr), s.g and 1 or "" }, "|")
+    if msg ~= head and #msg + #rec + 1 > MSG_MAX then
+      Queue(msg, target)
+      msg = head
+    end
+    msg = msg .. "|" .. rec
+  end
+  if msg ~= head then Queue(msg, target) end
+end
+
+-- Back into the fields of one sign-up message each.
+local function UnpackRoster(f)
+  local out = {}
+  for i = 4, #f - 8, 9 do
+    out[#out + 1] = { f[1], "S", f[3], f[i], tonumber(f[i + 1], 36), f[i + 2], f[i + 3], f[i + 4], tonumber(f[i + 5], 36), f[i + 6], f[i + 7], f[i + 8] }
+  end
+  return out
 end
 
 -- Count and summed versions; equal on both sides means the same sign-ups.
@@ -337,30 +470,35 @@ local function Stamp(old)
   return math.max(JGH.Now(), (old or 0) + 1)
 end
 
-local function MergeEvent(f)
-  local store = Store()
+-- host is the guild a guest copy came from; a copy only ever takes updates from that guild.
+local function MergeEvent(f, store, host)
   if not store then return end
   local id, v = f[3], tonumber(f[4]) or 0
   if not id or id == "" or v <= 0 then return end
   local ev = store[id]
+  if ev and ev.host ~= host then return end
   if ev and (ev.v or 0) >= v then return end
-  ev = ev or { id = id, signups = {} }
+  ev = ev or { id = id, signups = {}, host = host }
   store[id] = ev
   ev.v, ev.del = v, f[5] == "1" or nil
   ev.raid, ev.size, ev.start = f[6], tonumber(f[7]) or 0, tonumber(f[8]) or 0
   ev.leader, ev.by = f[9], f[10]
   ev.tanks, ev.healers = tonumber(f[11]) or 0, tonumber(f[12]) or 0
-  ev.closed = f[13] == "1" or nil
+  ev.closed, ev.open = f[13] == "1" or nil, f[13] == "2" or nil
   ev.title = f[14] or ""
   ev.arch = f[16] == "1" or nil
   if (tonumber(f[15]) or 0) == 0 then ev.desc = "" end
   if (tonumber(f[17]) or 0) == 0 then ev.res = nil end
   ev.srMax = tonumber(f[18])
+  local close = tonumber(f[19]) or 0
+  ev.close = close > 0 and close or nil
+  -- Set until every part of the description and reserves is in.
+  ev.noDesc, ev.noRes = (tonumber(f[15]) or 0) > 0 or nil, (tonumber(f[17]) or 0) > 0 or nil
   Changed()
+  return true
 end
 
-local function MergeDesc(id, v, i, n, chunk)
-  local store = Store()
+local function MergeDesc(store, id, v, i, n, chunk)
   if not store or not id or not v or not i or not n then return end
   local key = id .. "|" .. v
   local part = pendingDesc[key] or { got = 0, parts = {} }
@@ -374,11 +512,11 @@ local function MergeDesc(id, v, i, n, chunk)
   local ev = store[id]
   if not ev or ev.v ~= v then return end
   ev.desc = table.concat(part.parts, "", 1, n):gsub("\\n", "\n")
+  ev.noDesc = nil
   Changed()
 end
 
-local function MergeReserves(id, v, i, n, chunk)
-  local store = Store()
+local function MergeReserves(store, id, v, i, n, chunk)
   if not store or not id or not v or not i or not n then return end
   local key = id .. "|" .. v .. "|res"
   local part = pendingDesc[key] or { got = 0, parts = {} }
@@ -398,36 +536,46 @@ local function MergeReserves(id, v, i, n, chunk)
     if (k == "S" or k == "H") and item and name and name ~= "" then res[#res + 1] = { k = k, i = item, b = boss or "", n = name } end
   end
   ev.res = res
+  ev.noRes = nil
   Changed()
 end
 
-local function MergeSignup(f)
-  local store = Store()
+local function ReadSignup(f)
+  return { v = tonumber(f[5]) or 0, st = f[6], role = f[7] ~= "" and f[7] or nil, c = f[8] ~= "" and f[8] or nil, at = tonumber(f[9]) or 0,
+    note = f[10] or "", sr = DecodeSoft(f[11]), g = f[12] == "1" or nil }
+end
+
+local function MergeSignup(f, store, host)
   if not store then return end
   local id, name, v = f[3], f[4], tonumber(f[5]) or 0
   if not id or id == "" or not name or name == "" or v <= 0 then return end
+  -- A guest keeps their own sign-up under their real name, however the host typed it.
+  if host and name:lower() == JGH.PlayerName():lower() then name = JGH.PlayerName() end
   local ev = store[id]
   -- Sign-ups can beat their event here; a stub holds them until it arrives.
   if not ev then
-    ev = { id = id, v = 0, signups = {} }
+    ev = { id = id, v = 0, signups = {}, host = host }
     store[id] = ev
   end
+  if ev.host ~= host then return end
   local old = ev.signups[name]
   if old and (old.v or 0) >= v then return end
-  local at = tonumber(f[9]) or 0
-  if old and (old.at or 0) > 0 and old.at < at then at = old.at end
-  ev.signups[name] = { v = v, st = f[6], role = f[7] ~= "" and f[7] or nil, c = f[8] ~= "" and f[8] or nil, at = at, note = f[10] or "",
-    sr = DecodeSoft(f[11]), g = f[12] == "1" or nil }
+  local s = ReadSignup(f)
+  if old and (old.at or 0) > 0 and old.at < s.at then s.at = old.at end
+  ev.signups[name] = s
   Changed()
+  return true
 end
 
--- Everything we hold, split over as many messages as it takes.
-local function Digest()
+-- Everything in events, split over as many messages as it takes.
+local function Digest(events)
   local parts, buf, len = {}, {}, 0
-  for _, ev in pairs(Store() or {}) do
+  for _, ev in pairs(events or {}) do
     if (ev.v or 0) > 0 then
       local n, sum = Sig(ev)
-      local entry = table.concat({ ev.id, B36(ev.v), n, B36(sum) }, ":")
+      -- A raid with parts missing asks for them by claiming the version before.
+      local v = (ev.noDesc or ev.noRes) and ev.v - 1 or ev.v
+      local entry = table.concat({ ev.id, B36(v), n, B36(sum) }, ":")
       if len + #entry + 1 > DIGEST_PART then
         parts[#parts + 1] = table.concat(buf, ";")
         buf, len = {}, 0
@@ -444,7 +592,7 @@ function Raids.Ask()
   if not IsInGuild() or not Store() or GetTime() - lastAsk < ASK_GAP then return end
   lastAsk = GetTime()
   local qid = B36(math.random(0, 46655))
-  local parts = Digest()
+  local parts = Digest(Store())
   for i, part in ipairs(parts) do Queue(Join("Q", qid, i, #parts, part)) end
 end
 
@@ -465,12 +613,17 @@ local function HeardAnswer(id)
   end
 end
 
-local function OnQuery(list)
+local function ParseDigest(list)
   local theirs = {}
   for entry in (list or ""):gmatch("[^;]+") do
     local id, v, n, sum = strsplit(":", entry)
     if id then theirs[id] = { v = tonumber(v or "", 36) or 0, n = tonumber(n) or 0, sum = tonumber(sum or "", 36) or 0 } end
   end
+  return theirs
+end
+
+local function OnQuery(list)
+  local theirs = ParseDigest(list)
   local now, askBack = JGH.Now(), false
   for id, ev in pairs(Store() or {}) do
     if (ev.v or 0) > 0 and (ev.start or 0) + KEEP_ARCHIVE > now then
@@ -489,8 +642,8 @@ local function OnQuery(list)
   if askBack then C_Timer.After(6 + math.random() * 4, Raids.Ask) end
 end
 
--- A digest can span several messages; it is only compared once all parts are in.
-local function OnQueryPart(sender, qid, i, n, list)
+-- A digest can span several messages; the whole list comes back once all parts are in.
+local function Assemble(sender, qid, i, n, list)
   local now = GetTime()
   for key, q in pairs(queries) do
     if now - q.at > 30 then queries[key] = nil end
@@ -505,7 +658,7 @@ local function OnQueryPart(sender, qid, i, n, list)
   end
   if q.got < n then return end
   queries[key] = nil
-  OnQuery(table.concat(q.parts, ";", 1, n))
+  return table.concat(q.parts, ";", 1, n)
 end
 
 local function OnMessage(_, prefix, text, channel, sender)
@@ -514,20 +667,26 @@ local function OnMessage(_, prefix, text, channel, sender)
   if JGH.StripRealm(sender) == JGH.PlayerName() then return end
   local f = { strsplit("|", text) }
   if f[1] ~= PROTO then return end
-  local kind = f[2]
+  local kind, store = f[2], Store()
+  local news
   if kind == "E" then
     HeardAnswer(f[3])
-    MergeEvent(f)
-  elseif kind == "D" then
-    MergeDesc(f[3], tonumber(f[4]), tonumber(f[5]), tonumber(f[6]), f[7])
-  elseif kind == "L" then
-    MergeReserves(f[3], tonumber(f[4]), tonumber(f[5]), tonumber(f[6]), f[7])
+    news = MergeEvent(f, store)
+    if news then fresh[f[3] .. "|" .. f[4]] = GetTime() end
+  elseif kind == "D" or kind == "L" then
+    local merge = kind == "D" and MergeDesc or MergeReserves
+    merge(store, f[3], tonumber(f[4]), tonumber(f[5]), tonumber(f[6]), f[7])
+    -- Parts of an edit that just came in are news, parts of an answer to someone else aren't.
+    local at = fresh[(f[3] or "") .. "|" .. (f[4] or "")]
+    news = at and GetTime() - at < FRESH_FOR
   elseif kind == "S" then
     HeardAnswer(f[3])
-    MergeSignup(f)
+    news = MergeSignup(f, store)
   elseif kind == "Q" then
-    OnQueryPart(sender, f[3] or "", tonumber(f[4]), tonumber(f[5]), f[6])
+    local list = Assemble(sender, f[3] or "", tonumber(f[4]), tonumber(f[5]), f[6])
+    if list then OnQuery(list) end
   end
+  if news then JGH.Fire("RaidNews", f[3], text, kind, f[4]) end
 end
 
 -- Officers only: create when fields.id is missing, otherwise edit.
@@ -540,9 +699,11 @@ function Raids.Save(fields)
     store[ev.id] = ev
   end
   ev.v = Stamp(ev.v)
-  ev.del = nil
+  ev.del, ev.noDesc, ev.noRes = nil, nil, nil
   ev.raid = fields.raid
   ev.size = fields.size
+  -- A moved raid closes at its new start again.
+  if ev.start ~= fields.start then ev.open = nil end
   ev.start = fields.start
   ev.leader = Clean(fields.leader, 40)
   ev.tanks = fields.tanks or 0
@@ -550,41 +711,60 @@ function Raids.Save(fields)
   ev.title = Clean(fields.title, TITLE_MAX)
   ev.desc = strtrim(((fields.desc or ""):gsub("|", "/"))):sub(1, DESC_MAX)
   ev.srMax = fields.srMax or 1
+  ev.close = (fields.close or 0) > 0 and fields.close or nil
   ev.res = {}
   for _, r in ipairs(fields.res or {}) do
     ev.res[#ev.res + 1] = { k = r.k, i = r.i, b = Clean(r.b, 40):gsub("[:;]", ""), n = Clean(r.n, 40):gsub("[:;]", "") }
   end
   QueueEvent(ev)
+  JGH.Fire("RaidEdited", ev)
   Changed()
   return ev.id
 end
 
 function Raids.Delete(id)
   local ev = Raids.Get(id)
-  if not ev or not JGH.IsOfficer() then return end
+  if not ev or not Raids.CanManage(ev) then return end
   ev.v = Stamp(ev.v)
   ev.del = true
   QueueEvent(ev)
+  JGH.Fire("RaidEdited", ev)
   Changed()
 end
 
 -- Archived raids keep their sign-ups and can be restored.
 function Raids.SetArchived(id, archived)
   local ev = Raids.Get(id)
-  if not ev or not JGH.IsOfficer() then return end
+  if not ev or not Raids.CanManage(ev) then return end
   ev.v = Stamp(ev.v)
   ev.arch = archived or nil
   QueueEvent(ev)
+  JGH.Fire("RaidEdited", ev)
   Changed()
 end
 
 function Raids.SetClosed(id, closed)
   local ev = Raids.Get(id)
-  if not ev or not JGH.IsOfficer() then return end
+  if not ev or not Raids.CanManage(ev) then return end
   ev.v = Stamp(ev.v)
   ev.closed = closed or nil
+  -- Reopening past the early close drops it, so they close at the start instead.
+  if not closed and Raids.ClosesAt(ev) <= JGH.Now() then ev.close = nil end
+  ev.open = not closed and ev.start <= JGH.Now() or nil
   QueueEvent(ev)
+  JGH.Fire("RaidEdited", ev)
   Changed()
+end
+
+-- Guests send theirs to the guild hosting the raid, everyone else to their guild.
+local function ShareSignup(ev, name, s)
+  if ev.host then
+    if s.st == "x" then ev.left = true end
+    JGH.Fire("GuestSignupChanged", ev)
+  else
+    QueueSignup(ev.id, name, s)
+    JGH.Fire("RaidSignup", ev, name)
+  end
 end
 
 -- Players change their own sign-up; officers may change anyone's. extra.c and extra.g add a guest from outside the guild.
@@ -593,8 +773,9 @@ function Raids.SetSignup(id, name, st, role, note, extra)
   if not ev then return end
   local me = JGH.PlayerName()
   name = name or me
-  if name ~= me and not JGH.IsOfficer() then return end
-  if name == me and not Raids.IsOpen(ev) and not JGH.IsOfficer() then return end
+  local manage = Raids.CanManage(ev)
+  if name ~= me and not manage then return end
+  if name == me and not Raids.IsOpen(ev) and not manage then return end
   local old = ev.signups[name]
   local class = (extra and extra.c) or (old and old.c)
   if name == me then class = select(2, UnitClass("player")) end
@@ -616,7 +797,7 @@ function Raids.SetSignup(id, name, st, role, note, extra)
   if not s.role or not Raids.CanRole(class, s.role) then s.role = Raids.RolesFor(class):sub(1, 1) end
   ev.signups[name] = s
   if name == me then JGH.CharDB().raidRole = s.role end
-  QueueSignup(id, name, s)
+  ShareSignup(ev, name, s)
   Changed()
 end
 
@@ -628,7 +809,7 @@ local function SetOwnSoft(ev, list)
   s.v = Stamp(old.v)
   s.sr = #list > 0 and list or nil
   ev.signups[me] = s
-  QueueSignup(ev.id, me, s)
+  ShareSignup(ev, me, s)
   Changed()
 end
 
@@ -664,8 +845,8 @@ function Raids.LastRole(class)
   return Raids.RolesFor(class):sub(1, 1)
 end
 
-local function Prune()
-  local store, now = Store(), JGH.Now()
+local function Prune(store)
+  local now = JGH.Now()
   if not store then return end
   for id, ev in pairs(store) do
     -- Stubs whose event never arrived go once their sign-ups are old.
@@ -701,7 +882,10 @@ local function Remind()
 end
 
 function Raids.Init()
-  if C_ChatInfo.RegisterAddonMessagePrefix then C_ChatInfo.RegisterAddonMessagePrefix(PREFIX) end
+  if C_ChatInfo.RegisterAddonMessagePrefix then
+    C_ChatInfo.RegisterAddonMessagePrefix(PREFIX)
+    C_ChatInfo.RegisterAddonMessagePrefix(GUEST_PREFIX)
+  end
   JGH.RegisterEvent("CHAT_MSG_ADDON", OnMessage)
   C_Timer.NewTicker(1, Pump)
   C_Timer.NewTicker(15, Remind)
@@ -710,7 +894,17 @@ end
 
 -- Saved raids only become readable once guild info arrives, so the tab refreshes then.
 JGH.On("GuildReady", function()
-  Prune()
+  Prune(Store())
   Changed()
   C_Timer.After(25, Raids.Ask)
 end)
+
+-- The guest side of syncing, in jghRaidGuests.lua, works with the same messages.
+Raids.Wire = {
+  GUEST_PREFIX = GUEST_PREFIX, PROTO = PROTO, NOTE_MAX = NOTE_MAX, KEEP_ARCHIVE = KEEP_ARCHIVE,
+  Queue = Queue, DropEvent = DropEvent, Join = Join, Clean = Clean, Changed = Changed, Prune = Prune, Sig = Sig,
+  QueueEvent = QueueEvent, QueueSignup = QueueSignup, QueueRoster = QueueRoster, UnpackRoster = UnpackRoster,
+  SignupKey = SignupKey, DecodeSoft = DecodeSoft, ReadSignup = ReadSignup,
+  MergeEvent = MergeEvent, MergeDesc = MergeDesc, MergeReserves = MergeReserves, MergeSignup = MergeSignup,
+  Digest = Digest, ParseDigest = ParseDigest, Assemble = Assemble,
+}
