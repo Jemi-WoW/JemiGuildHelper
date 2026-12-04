@@ -31,6 +31,11 @@ function Map.MinimapShowing()
   return JGH.DB().mapMinimap ~= false
 end
 
+-- Members placed only by their zone, which can be hidden on their own.
+function Map.RoughShowing()
+  return JGH.DB().mapRough ~= false
+end
+
 -- Where to draw a member on their own map: gliding from the last spot over one send interval.
 function Map.Position(m, now)
   local t = m.moveAt and ((now or GetTime()) - m.moveAt) / GLIDE or 1
@@ -38,7 +43,10 @@ function Map.Position(m, now)
   return m.fromX + (m.x - m.fromX) * t, m.fromY + (m.y - m.fromY) * t, true
 end
 
+local roughList
+
 local function Changed()
+  roughList = nil
   JGH.Fire("MapChanged")
 end
 
@@ -57,11 +65,16 @@ end
 local function OwnPosition()
   local mapID = C_Map.GetBestMapForUnit("player")
   if not mapID or JGH.IsSecret(mapID) or not Map.Outdoor(mapID) then return end
-  local pos = C_Map.GetPlayerMapPosition(mapID, "player")
-  if not pos then return end
-  local x, y = pos:GetXY()
-  if JGH.IsSecret(x) or JGH.IsSecret(y) or not x or not y or (x == 0 and y == 0) then return end
-  return mapID, x, y
+  -- Some caves and small side maps give no spot, while the zone around them does.
+  while mapID and mapID > 0 do
+    local pos = C_Map.GetPlayerMapPosition(mapID, "player")
+    local x, y
+    if pos then x, y = pos:GetXY() end
+    if x and y and not JGH.IsSecret(x) and not JGH.IsSecret(y) and not (x == 0 and y == 0) then return mapID, x, y end
+    local info = C_Map.GetMapInfo(mapID)
+    if not info or not info.mapType or info.mapType <= Enum.UIMapType.Continent then return end
+    mapID = info.parentMapID
+  end
 end
 Map.OwnPosition = OwnPosition
 
@@ -121,7 +134,7 @@ local function Doors()
       for _, e in ipairs(ok and type(list) == "table" and list or {}) do
         if e.journalInstanceID and e.position then
           local x, y = e.position:GetXY()
-          local door = { zone.mapID, x, y }
+          local door = { zone.mapID, x, y, type(e.atlasName) == "string" and e.atlasName:find("Raid") ~= nil }
           AddDoor(byID, e.journalInstanceID, door)
           if type(e.name) == "string" and e.name ~= "" then AddDoor(byName, e.name:lower(), door) end
         end
@@ -138,21 +151,109 @@ local function Doors()
   return doors
 end
 
+local ZoneMaps
+
+-- Entrances for when the game has no journal data: map ID or zone name, x, y, raid flag; a list for several entrances.
+local KNOWN_DOORS = {
+  ["ragefire chasm"] = { 1454, 0.52, 0.49 },
+  ["wailing caverns"] = { 1413, 0.46, 0.363 },
+  ["the deadmines"] = { 1436, 0.425, 0.717 },
+  ["shadowfang keep"] = { 1421, 0.448, 0.678 },
+  ["blackfathom deeps"] = { 1440, 0.142, 0.14 },
+  ["the stockade"] = { 1453, 0.405, 0.558 },
+  ["stormwind stockade"] = { 1453, 0.405, 0.558 },
+  ["gnomeregan"] = { 1426, 0.243, 0.398 },
+  ["razorfen kraul"] = { 1413, 0.426, 0.90 },
+  ["scarlet monastery"] = { 1420, 0.849, 0.306 },
+  ["razorfen downs"] = { 1413, 0.49, 0.935 },
+  ["uldaman"] = { 1418, 0.442, 0.122 },
+  ["zul'farrak"] = { 1446, 0.387, 0.20 },
+  ["maraudon"] = { 1443, 0.292, 0.625 },
+  ["sunken temple"] = { 1435, 0.697, 0.536 },
+  ["the temple of atal'hakkar"] = { 1435, 0.697, 0.536 },
+  ["blackrock depths"] = { 1428, 0.294, 0.376 },
+  ["blackrock spire"] = { 1428, 0.294, 0.376 },
+  ["lower blackrock spire"] = { 1428, 0.294, 0.376 },
+  ["upper blackrock spire"] = { 1428, 0.294, 0.376 },
+  ["dire maul"] = { 1444, 0.59, 0.45 },
+  ["stratholme"] = { { 1423, 0.31, 0.152 }, { 1423, 0.483, 0.218 } },
+  ["scholomance"] = { 1422, 0.697, 0.734 },
+  ["molten core"] = { 1428, 0.294, 0.376, true },
+  ["blackwing lair"] = { 1428, 0.294, 0.376, true },
+  ["onyxia's lair"] = { 1445, 0.523, 0.761, true },
+  ["zul'gurub"] = { 1434, 0.53, 0.17, true },
+  ["ruins of ahn'qiraj"] = { 1451, 0.365, 0.935, true },
+  ["ahn'qiraj"] = { 1451, 0.286, 0.92, true },
+  ["temple of ahn'qiraj"] = { 1451, 0.286, 0.92, true },
+  ["naxxramas"] = { 1423, 0.399, 0.258, true },
+  -- Forever's own, from player guides since the game draws none.
+  ["hall of thanes"] = { 1455, 0.435, 0.52 },
+  ["the hall of thanes"] = { 1455, 0.435, 0.52 },
+  ["ruins of lordaeron"] = { 1420, 0.633, 0.675 },
+  ["excavation site"] = { 1437, 0.478, 0.563 },
+  ["city of dalaran"] = { 1416, 0.088, 0.596 },
+  ["dalaran"] = { 1416, 0.088, 0.596 },
+  ["the drowned city"] = { 1434, 0.214, 0.279 },
+  ["drowned city"] = { 1434, 0.214, 0.279 },
+  ["krol'dok stronghold"] = { "Riverglades", 0.375, 0.375 },
+  ["alcaz prison"] = { 1445, 0.753, 0.141 },
+  ["alcaz island prison"] = { 1445, 0.753, 0.141 },
+  ["blackmaw hold"] = { 1447, 0.387, 0.334 },
+  ["shaper's terrace"] = { 1449, 0.481, 0.061 },
+  ["the shaper's terrace"] = { 1449, 0.481, 0.061 },
+  ["barrow deeps"] = { { 2482, 0.70, 0.62, true, "Mount Hyjal" }, { 1447, 0.387, 0.334, true } },
+  ["the barrow deeps"] = { { 2482, 0.70, 0.62, true, "Mount Hyjal" }, { 1447, 0.387, 0.334, true } },
+}
+
+-- A map ID this client knows, or the zone found by name for maps Forever added.
+local function DoorMap(mapID, zone)
+  if type(mapID) == "number" and C_Map.GetMapInfo(mapID) then return mapID end
+  zone = type(mapID) == "string" and mapID or zone
+  local z = zone and ZoneMaps()[zone:lower()]
+  return z and z.mapID
+end
+
+local function Resolve(entry)
+  local out = {}
+  for _, d in ipairs(type(entry[1]) == "table" and entry or { entry }) do
+    local mapID = DoorMap(d[1], d[5])
+    if mapID then out[#out + 1] = { mapID, d[2], d[3], d[4] } end
+  end
+  return out[1] and out
+end
+
+-- The planned-raid list knows the entrances of raids added later too.
+local function KnownDoors(name)
+  if type(name) ~= "string" or name == "" then return end
+  name = name:lower()
+  if KNOWN_DOORS[name] then return Resolve(KNOWN_DOORS[name]) end
+  for _, r in ipairs(JGH.Raids and JGH.Raids.LIST or {}) do
+    for _, n in ipairs({ r.name, unpack(r.zones or {}) }) do
+      if r.map and n:lower() == name then return Resolve({ r.map, r.x, r.y, true, r.where }) end
+    end
+  end
+  local best
+  for key in pairs(KNOWN_DOORS) do
+    if name:sub(1, #key) == key and (not best or #key > #best) then best = key end
+  end
+  return best and Resolve(KNOWN_DOORS[best])
+end
+
 -- Falls back to the name, or the longest entrance name it starts with, for wings named after their dungeon.
 local function GameDoors(instanceID, name)
   local d = Doors()
-  if not d then return end
+  if not d then return KnownDoors(name) end
   local get = C_EncounterJournal.GetInstanceForGameMap
   local ok, journalID = pcall(get or error, instanceID)
   if ok and journalID and not JGH.IsSecret(journalID) and d.byID[journalID] then return d.byID[journalID] end
   if type(name) ~= "string" or name == "" then return end
-  name = name:lower()
-  if d.byName[name] then return d.byName[name] end
+  local low = name:lower()
+  if d.byName[low] then return d.byName[low] end
   local best
-  for doorName, list in pairs(d.byName) do
-    if name:sub(1, #doorName) == doorName and (not best or #doorName > #best) then best = doorName end
+  for doorName in pairs(d.byName) do
+    if low:sub(1, #doorName) == doorName and (not best or #doorName > #best) then best = doorName end
   end
-  return best and d.byName[best]
+  return best and d.byName[best] or KnownDoors(name)
 end
 
 -- Some instances have more than one entrance; take the one nearest to where they went in.
@@ -324,9 +425,69 @@ local function Store(name, source, mapID, x, y, level, class, taxi, instance, pl
   Changed()
 end
 
-function Map.Get(name)
+local zoneMaps
+
+-- Zone names as the guild roster writes them, to the map that draws each one.
+function ZoneMaps()
+  if zoneMaps then return zoneMaps end
+  if not C_Map.GetMapChildrenInfo then return {} end
+  local index = {}
+  for _, root in ipairs({ 946, 947 }) do
+    for _, info in ipairs(C_Map.GetMapChildrenInfo(root, nil, true) or {}) do
+      local key = type(info.name) == "string" and info.name:lower()
+      local old = key and index[key]
+      if key and info.mapType and info.mapType >= Enum.UIMapType.Zone and (not old or info.mapType < old.mapType)
+        and Map.Outdoor(info.mapID) then
+        index[key] = { mapID = info.mapID, mapType = info.mapType }
+      end
+    end
+    if next(index) then break end
+  end
+  -- Map data can lag behind login, so an empty result is tried again later.
+  if next(index) then zoneMaps = index end
+  return index
+end
+
+local rough = {}
+
+-- Where the roster puts a member: the middle of their zone, or the entrance of the dungeon they're in.
+local function RoughSpot(name, info, index)
+  local m = rough[name] or { name = name, rough = true }
+  rough[name] = m
+  if m.zone ~= info.zone then
+    m.zone, m.mapID, m.x, m.y, m.instance = nil, nil, nil, nil, nil
+    local z = index[info.zone:lower()]
+    local list = not z and GameDoors(nil, info.zone)
+    if z then
+      m.zone, m.mapID, m.x, m.y = info.zone, z.mapID, 0.5, 0.5
+    elseif list then
+      local door = list[1]
+      m.zone, m.mapID, m.x, m.y = info.zone, door[1], door[2], door[3]
+      m.instance = { name = info.zone, raid = door[4] }
+    end
+  end
+  m.level, m.class = info.level, info.classFile
+  return m.mapID and m or nil
+end
+
+-- Online members with no spot of their own, from the guild roster's zone; kept until the roster or a spot changes.
+function Map.Rough()
+  if roughList then return roughList end
+  local out, me, index = {}, JGH.PlayerName(), ZoneMaps()
+  for key, info in pairs(JGH.Roster()) do
+    if key == info.name and key ~= me and info.online and not info.mobile and info.zone and not Map.Get(key, true) then
+      out[key] = RoughSpot(key, info, index)
+    end
+  end
+  if next(index) then roughList = out end
+  return out
+end
+
+-- exact leaves out members placed only by their zone.
+function Map.Get(name, exact)
   local m = name and Map.members[name]
   if m and GetTime() - m.at < EXPIRE then return m end
+  if name and not exact then return Map.Rough()[name] end
 end
 
 -- Members seen recently enough to draw.
@@ -400,6 +561,11 @@ function Map.SetMinimap(on)
   Changed()
 end
 
+function Map.SetRoughShowing(on)
+  JGH.DB().mapRough = on
+  Changed()
+end
+
 function Map.Init()
   -- Left over from when members could stop sharing.
   JGH.DB().mapShare = nil
@@ -421,7 +587,10 @@ function Map.Init()
   C_Timer.After(8, RequestPlayed)
 end
 
-JGH.On("RosterChanged", DropOffline)
+JGH.On("RosterChanged", function()
+  roughList = nil
+  DropOffline()
+end)
 JGH.RegisterEvent("PLAYER_ENTERING_WORLD", EnterWorld)
 JGH.RegisterEvent("PLAYER_LEAVING_WORLD", function()
   SampleOutside()

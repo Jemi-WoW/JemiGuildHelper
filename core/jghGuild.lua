@@ -43,12 +43,15 @@ function JGH.RefreshRoster()
   if not GetNumGuildMembers or not GetGuildRosterInfo then return end
   local total, seen = GetNumGuildMembers() or 0, 0
   for i = 1, total do
-    local name, rank, rankIndex, level, _, _, _, _, online, _, classFile = GetGuildRosterInfo(i)
+    local name, rank, rankIndex, level, _, zone, _, _, online, _, classFile, _, _, mobile = GetGuildRosterInfo(i)
     if name and not JGH.IsSecret(name) then
       -- Combat can hide these; unknown must not read as offline.
       local known = not JGH.IsSecret(online)
-      local info = { classFile = not JGH.IsSecret(classFile) and classFile or nil }
+      local info = { name = StripRealm(name), classFile = not JGH.IsSecret(classFile) and classFile or nil }
       if known then info.online = online and true or false end
+      if known and online and not JGH.IsSecret(zone) and type(zone) == "string" and zone ~= "" then info.zone = zone end
+      -- Online through the app, so not anywhere in the world.
+      if not JGH.IsSecret(mobile) and mobile then info.mobile = true end
       if not JGH.IsSecret(rank) and type(rank) == "string" then info.rank = rank end
       if not JGH.IsSecret(rankIndex) and type(rankIndex) == "number" then info.rankIndex = rankIndex end
       if not JGH.IsSecret(level) and type(level) == "number" then info.level = level end

@@ -130,6 +130,19 @@ function UI.CreateHeaderBar(parent, text, width)
   return bar
 end
 
+-- Header bar with an icon in front, as over the raid sign-up columns.
+function UI.CreateIconHeader(parent, text, icon)
+  local bar = UI.CreateHeaderBar(parent, text)
+  bar.Icon = bar:CreateTexture(nil, "ARTWORK")
+  bar.Icon:SetSize(16, 16)
+  bar.Icon:SetPoint("LEFT", 6, 0)
+  bar.Icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+  if icon then bar.Icon:SetTexture(icon) end
+  bar.Text:ClearAllPoints()
+  bar.Text:SetPoint("LEFT", bar.Icon, "RIGHT", 5, 0)
+  return bar
+end
+
 -- Roster-style list: column headers over a ScrollBox with a minimal bar.
 function UI.CreateTable(parent, columns, extraColumn, rowHeight, initRow)
   local t = CreateFrame("Frame", nil, parent)
@@ -193,6 +206,38 @@ function UI.InviteToGroup(name)
   if invite then invite(name) end
 end
 
+-- Inspecting needs a unit: group members have one at any distance, anyone else only while targeted or hovered.
+local function InspectUnitFor(name)
+  local base = name:match("^([^-]+)") or name
+  local function Is(unit)
+    if not UnitExists(unit) then return false end
+    local n = UnitName(unit)
+    return not JGH.IsSecret(n) and (n == name or n == base)
+  end
+  for _, unit in ipairs({ "target", "focus", "mouseover" }) do
+    if Is(unit) then return unit end
+  end
+  local prefix, count = "party", GetNumSubgroupMembers()
+  if IsInRaid() then prefix, count = "raid", GetNumGroupMembers() end
+  for i = 1, count do
+    if Is(prefix .. i) then return prefix .. i end
+  end
+  if UnitExists(name) then return name end
+end
+
+function UI.Inspect(name)
+  local unit = InspectUnitFor(name)
+  if not unit then
+    UIErrorsFrame:AddExternalErrorMessage("Invite " .. name .. " to your group, or target them, to inspect.")
+    return
+  end
+  if CanInspect and not CanInspect(unit) then
+    UIErrorsFrame:AddExternalErrorMessage("Can't inspect " .. name .. " right now.")
+    return
+  end
+  InspectUnit(unit)
+end
+
 -- Right-click actions for a guild member, the same everywhere.
 function UI.NameMenu(owner, name, classFile, fromMap)
   if not MenuUtil or not MenuUtil.CreateContextMenu then return end
@@ -201,6 +246,7 @@ function UI.NameMenu(owner, name, classFile, fromMap)
     root:CreateTitle(JGH.ColorName(name, classFile))
     root:CreateButton(WHISPER or "Whisper", function() UI.Whisper(name) end):SetEnabled(other)
     root:CreateButton("Invite to group", function() UI.InviteToGroup(name) end):SetEnabled(other)
+    root:CreateButton(INSPECT or "Inspect", function() UI.Inspect(name) end):SetEnabled(other)
     if not fromMap and UI.ShowOnMap then
       root:CreateButton("Show on map", function() UI.ShowOnMap(name) end):SetEnabled(JGH.Map.Get(name) ~= nil)
     end

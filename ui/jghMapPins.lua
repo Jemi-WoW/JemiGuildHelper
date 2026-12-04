@@ -136,6 +136,10 @@ local function FillMember(tt, m)
   if m.taxi then tt:AddLine("On a flight path", 1, 0.82, 0) end
   AddProfessions(tt, m.name)
   tt:AddLine(" ")
+  if m.rough then
+    tt:AddLine(m.instance and "Exact spot unknown, shown at the entrance." or "Exact spot unknown, shown in the middle of the zone.", 0.5, 0.5, 0.5)
+    return
+  end
   tt:AddLine(("Updated %ds ago%s"):format(math.max(0, math.floor(GetTime() - m.at)),
     m.source == "MapUtils" and ", shared by MapUtils" or ""), 0.5, 0.5, 0.5)
 end
@@ -143,7 +147,7 @@ end
 local function MemberTooltip(pin, m)
   GameTooltip:SetOwner(pin, "ANCHOR_RIGHT")
   FillMember(GameTooltip, m)
-  GameTooltip:AddLine("Right-click for more, Shift-click for a waypoint.", 0.6, 0.6, 0.6, true)
+  GameTooltip:AddLine(m.rough and "Right-click for more." or "Right-click for more, Shift-click for a waypoint.", 0.6, 0.6, 0.6, true)
   GameTooltip:Show()
 end
 
@@ -229,7 +233,7 @@ local function PinClick(pin, button)
   if button == "RightButton" then
     if #pin.list > 1 then return ClusterMenu(pin) end
     UI.NameMenu(pin, pin.list[1].name, ClassOf(pin.list[1]), true)
-  elseif IsShiftKeyDown() and #pin.list == 1 then
+  elseif IsShiftKeyDown() and #pin.list == 1 and not pin.list[1].rough then
     Waypoint(pin.list[1])
   end
 end
@@ -332,6 +336,8 @@ end
 -- Sized against the canvas scale so pins look the same at every zoom.
 local function SetupPin(pin, list, scale)
   pin.list = list
+  -- Faded when only the zone is known.
+  pin:SetAlpha(list[1].rough and 0.6 or 1)
   local size = SIZE / scale
   local group = #list > 1
   local shift = group and STACK / 2 / scale or 0
@@ -511,7 +517,18 @@ local function Draw()
         end
       end
     end
+    local zoneOnly = {}
+    for name, m in pairs(Map.RoughShowing() and Map.Rough() or {}) do
+      if m.instance or not InGroup(name) then
+        local x, y = Project(m.mapID, mapID, m.x, m.y)
+        if x and x >= 0 and x <= 1 and y >= 0 and y <= 1 then
+          table.insert(m.instance and inside or zoneOnly, { m = m, x = width * x, y = height * y })
+        end
+      end
+    end
     local slots = Cluster(points, SIZE / scale)
+    -- Kept apart from exact spots, so a faded pin never hides someone standing right there.
+    for _, g in ipairs(Cluster(zoneOnly, SIZE / scale)) do slots[#slots + 1] = g end
     -- Entrances this close share one stack, like the ones inside Blackrock Mountain.
     for _, g in ipairs(Cluster(inside, 2 * SIZE / scale)) do
       InsideSlots(g, scale, slots, IconAt(mapID, g.x, g.y, width, height, SIZE / scale))
@@ -547,6 +564,7 @@ function UI.ShowOnMap(name)
     return
   end
   if not Map.Showing() then Map.SetShowing(true) end
+  if m.rough and not Map.RoughShowing() then Map.SetRoughShowing(true) end
   focus = { name = name, at = GetTime() }
   dirty = true
   if WorldMapFrame:IsShown() then
@@ -580,7 +598,15 @@ if Menu and Menu.ModifyMenu then
   end
 end
 
+local ROSTER_EVERY = 20
+
 local function OnUpdate(self, elapsed)
+  -- Keeps the roster's zones fresh while the map is open.
+  self.roster = (self.roster or ROSTER_EVERY) + elapsed
+  if self.roster >= ROSTER_EVERY then
+    self.roster = 0
+    JGH.RequestRoster()
+  end
   self.elapsed = (self.elapsed or 0) + elapsed
   if self.elapsed < (gliding and 0.03 or 0.1) then return end
   self.elapsed = 0
@@ -600,23 +626,38 @@ local function UpdateButton()
 end
 
 local function ButtonTooltip(self)
-  local on = Map.Showing()
+  local on, rough = Map.Showing(), Map.RoughShowing()
   GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
   GameTooltip_SetTitle(GameTooltip, JGH.TITLE)
   GameTooltip:AddDoubleLine("Guild members", on and "Shown" or "Hidden", 1, 1, 1,
     on and 0.2 or 1, on and 1 or 0.3, on and 0.2 or 0.3)
-  local count = 0
+  local count, zoneOnly = 0, 0
   for _ in pairs(Map.Active()) do count = count + 1 end
+  for _ in pairs(Map.Rough()) do zoneOnly = zoneOnly + 1 end
   GameTooltip:AddDoubleLine("Sharing their spot", count, 1, 1, 1, 1, 1, 1)
-  GameTooltip:AddLine(on and "Click to hide them." or "Click to show them.", 0.6, 0.6, 0.6)
+  if rough then
+    GameTooltip:AddDoubleLine("Zone only, no exact spot", zoneOnly, 1, 1, 1, 1, 1, 1)
+  else
+    GameTooltip:AddDoubleLine("Zone only, no exact spot", zoneOnly .. ", hidden", 1, 1, 1, 1, 0.3, 0.3)
+  end
+  GameTooltip:AddLine(on and "Left-click to hide all of them." or "Left-click to show them.", 0.6, 0.6, 0.6)
+  GameTooltip:AddLine(rough and "Right-click to hide the zone-only ones." or "Right-click to show the zone-only ones.", 0.6, 0.6, 0.6)
   GameTooltip:AddLine("Guild members still see you either way.", 0.6, 0.6, 0.6)
   GameTooltip:Show()
 end
 
-local function ButtonClick(self)
-  local on = not Map.Showing()
+-- Left turns every guild pin on or off, right only the ones placed by their zone.
+local function ButtonClick(self, mouse)
+  local on
+  if mouse == "RightButton" then
+    on = not Map.RoughShowing()
+    Map.SetRoughShowing(on)
+    if on and not Map.Showing() then Map.SetShowing(true) end
+  else
+    on = not Map.Showing()
+    Map.SetShowing(on)
+  end
   PlaySound(on and SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON or SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_OFF)
-  Map.SetShowing(on)
   ButtonTooltip(self)
 end
 
@@ -639,6 +680,7 @@ local function StyleButton(b)
   b:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight", "ADD")
   b:SetScript("OnMouseDown", function(self) self.Icon:SetPoint("CENTER", 1, -1) end)
   b:SetScript("OnMouseUp", function(self) self.Icon:SetPoint("CENTER") end)
+  b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
   b:SetScript("OnClick", ButtonClick)
   b:SetScript("OnEnter", ButtonTooltip)
   b:SetScript("OnLeave", GameTooltip_Hide)

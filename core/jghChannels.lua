@@ -92,7 +92,7 @@ function Channels.Blocker()
   if msg == "" then return "Write a message first" end
   if #msg > Channels.MAX_BYTES then return "Message is too long" end
   if JGH.ChatLocked() then return "Chat is locked right now" end
-  if not Channels.Next() then return "Pick a channel" end
+  if not Channels.Next() then return "Tick a channel to post in" end
 end
 
 -- One channel per click; the game needs a hardware event for each.

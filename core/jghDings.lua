@@ -34,10 +34,6 @@ function Dings.Enabled()
   return JGH.DB().dings ~= false
 end
 
-function Dings.SetEnabled(on)
-  JGH.DB().dings = on
-end
-
 function Dings.Muted()
   return JGH.DB().dingMute == true
 end

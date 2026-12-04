@@ -2,7 +2,6 @@ local _, JGH = ...
 local UI = JGH.UI
 
 local TAB_MESSAGE, TAB_INVITE, TAB_WHISPERS = 1, 2, 3
-JGH.TAB_WHISPERS = TAB_WHISPERS
 
 local views = {}
 

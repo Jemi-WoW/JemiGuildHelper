@@ -4,6 +4,8 @@ local Who = {}
 JGH.Who = Who
 
 Who.COOLDOWN = 8
+-- Longest piece of a name searched for; names are at most 12 letters.
+local NAME_DEPTH = 6
 local TIMEOUT = 10
 local CAP = 50
 local RECENT = 20 * 60
@@ -17,13 +19,14 @@ Who.lastSend = 0
 Who.lastQuery = nil
 Who.params = nil
 Who.skip = {}
--- Answers by query text, kept across scans: { at, num, total, found }.
+-- Answers by query text, kept across scans: { at, num, total, found, inside }.
 Who.searched = {}
 
-local pending, Split
+local pending, Split, Answered
 
 local function QueryText(q)
   local parts = {}
+  if q.name then parts[#parts + 1] = ('n-"%s"'):format(q.name) end
   if q.race then parts[#parts + 1] = ('r-"%s"'):format(q.race) end
   if q.class then parts[#parts + 1] = ('c-"%s"'):format(q.class) end
   parts[#parts + 1] = q.min .. "-" .. q.max
@@ -49,6 +52,7 @@ function Who.Describe(q)
   local text = q.min == q.max and ("Level " .. q.min) or ("Level " .. q.min .. "-" .. q.max)
   if q.class then text = text .. " " .. q.class end
   if q.race then text = text .. " " .. q.race end
+  if q.name then text = text .. (' "%s"'):format(q.name) end
   return text
 end
 
@@ -122,7 +126,7 @@ local function TakeNext()
     for _, r in ipairs(seen.found) do
       if not JGH.IsGuildMember(r.name) and not Who.skip[r.classFile or ""] then Who.results[r.name] = r end
     end
-    if Capped(seen.num, seen.total) then Split(q, seen.num, seen.total) end
+    Answered(q, seen.num, seen.total, seen.inside)
     q = table.remove(Who.queue, 1)
   end
 end
@@ -166,6 +170,7 @@ function Who.Next()
 end
 
 local DEFAULT_SPLIT = 4
+local LETTERS = "abcdefghijklmnopqrstuvwxyz"
 
 function Split(q, num, total)
   local children = {}
@@ -185,9 +190,16 @@ function Split(q, num, total)
     for _, c in ipairs(JGH.ClassList()) do
       if not Who.skip[c.file] then children[#children + 1] = { min = q.min, max = q.max, class = c.name } end
     end
-  elseif not q.race then
+  elseif not q.race and #JGH.RaceList() > 0 then
     for _, race in ipairs(JGH.RaceList()) do
       children[#children + 1] = { min = q.min, max = q.max, class = q.class, race = race }
+    end
+  elseif not q.name then
+    -- Every name has a letter in it.
+    local round = { left = 0, capped = {}, seen = {}, full = {}, first = true }
+    for c in LETTERS:gmatch(".") do
+      round.left = round.left + 1
+      children[#children + 1] = { min = q.min, max = q.max, class = q.class, race = q.race, name = c, round = round }
     end
   end
   -- Narrower searches wait at the back, so every level and class gets a first look before any is split further.
@@ -195,14 +207,70 @@ function Split(q, num, total)
   return #children > 0
 end
 
-local function Collect()
+-- A crowded piece of a name is searched again with one more letter on each side.
+local function NextRound(round)
+  -- A name holding any letter that wasn't crowded already came up in full, so only crowded letters can be missing.
+  if round.first then
+    local crowded = {}
+    for _, q in ipairs(round.capped) do crowded[#crowded + 1] = q.name end
+    round.letters = table.concat(crowded)
+  end
+  -- If the server only matches the start of names, adding letters at the end is enough.
+  local inside = Who.nameInside
+  local letters = inside and round.letters or LETTERS
+  local nextRound = { left = 0, capped = {}, seen = round.seen, full = round.full, letters = round.letters }
+  local children = {}
+  -- A piece holding one that came up in full can only find names already found.
+  local function Known(name)
+    for i = 1, #name do
+      for j = i, #name do
+        if (j - i + 1) < #name and round.full[name:sub(i, j)] then return true end
+      end
+    end
+    return false
+  end
+  local function Add(q, name)
+    if round.seen[name] or (inside and Known(name)) then return end
+    round.seen[name] = true
+    nextRound.left = nextRound.left + 1
+    children[#children + 1] = { min = q.min, max = q.max, class = q.class, race = q.race, name = name, round = nextRound }
+  end
+  for _, q in ipairs(round.capped) do
+    if #q.name >= NAME_DEPTH then
+      Who.stats.truncated = Who.stats.truncated + 1
+    else
+      for c in letters:gmatch(".") do
+        Add(q, q.name .. c)
+        if inside then Add(q, c .. q.name) end
+      end
+    end
+  end
+  for _, child in ipairs(Shuffle(children)) do Who.queue[#Who.queue + 1] = child end
+end
+
+-- Name searches come in rounds, and a round splits further only once all of it is in.
+function Answered(q, num, total, inside)
+  if inside then Who.nameInside = true end
+  local capped = Capped(num, total)
+  local round = q.round
+  if round then
+    round.left = round.left - 1
+    if capped then round.capped[#round.capped + 1] = q else round.full[q.name] = true end
+    if round.left == 0 then NextRound(round) end
+  elseif capped and not Split(q, num, total) then
+    Who.stats.truncated = Who.stats.truncated + 1
+  end
+end
+
+local function Collect(q)
   local me = JGH.PlayerName()
   local num, total = C_FriendList.GetNumWhoResults()
   num, total = num or 0, total or 0
-  local found = {}
+  local found, inside = {}, false
   for i = 1, num do
     local w = C_FriendList.GetWhoInfo(i)
     local name = w and w.fullName
+    if q.name and name and not JGH.IsSecret(name) and name:lower():sub(1, #q.name) ~= q.name then inside = true end
     if name and not JGH.IsSecret(name) and name ~= me and not Who.skip[w.filename or ""] then
       if (w.fullGuildName and w.fullGuildName ~= "") or JGH.IsGuildMember(name) then
         if not Who.guilded[name] then
@@ -225,7 +293,7 @@ local function Collect()
       end
     end
   end
-  return num, total, found
+  return num, total, found, inside
 end
 
 JGH.RegisterEvent("WHO_LIST_UPDATE", function()
@@ -234,13 +302,9 @@ JGH.RegisterEvent("WHO_LIST_UPDATE", function()
   Restore()
   Who.timedOut = nil
   Who.stats.queries = Who.stats.queries + 1
-  local num, total, found = Collect()
-  Who.searched[QueryText(q)] = { at = GetTime(), num = num, total = total, found = found }
-  if Capped(num, total) then
-    if not Split(q, num, total) then
-      Who.stats.truncated = Who.stats.truncated + 1
-    end
-  end
+  local num, total, found, inside = Collect(q)
+  Who.searched[QueryText(q)] = { at = GetTime(), num = num, total = total, found = found, inside = inside }
+  Answered(q, num, total, inside)
   Who.state = #Who.queue > 0 and "ready" or "done"
   JGH.Fire("WhoChanged")
 end)

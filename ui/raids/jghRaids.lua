@@ -244,8 +244,168 @@ end
 
 -- Roster ----------------------------------------------------------------
 
+-- Dragging sign-ups -----------------------------------------------------
+
+local DRAG_START = 5
+local EDGE = 24
+local SCROLL_SPEED = 500
+local drag = {}
+local dragger = CreateFrame("Frame")
+dragger:Hide()
+
+local function MoveTo(ev, d, target)
+  if target.role then
+    Raids.SetSignup(ev.id, d.name, d.s.st == "late" and "late" or "in", target.role)
+  else
+    Raids.SetSignup(ev.id, d.name, target.st)
+  end
+end
+
+local function InPlace(d, target)
+  if target.role then return (d.s.st == "in" or d.s.st == "late") and d.s.role == target.role end
+  return d.s.st == target.st
+end
+
+-- Officers move anyone; players only themselves, while sign-ups are open.
+local function CanDrag(ev, d)
+  if not ev or Raids.IsArchived(ev) then return false end
+  return Raids.CanManage(ev) or (d.name == JGH.PlayerName() and Raids.IsOpen(ev))
+end
+
+local function Cursor(frame)
+  local x, y = GetCursorPosition()
+  local scale = frame:GetEffectiveScale()
+  return x / scale, y / scale
+end
+
+local function Columns()
+  local out = {}
+  for _, col in ipairs(view.RoleCols) do out[#out + 1] = col end
+  for _, col in ipairs(view.OtherCols) do out[#out + 1] = col end
+  return out
+end
+
+-- Only the part of a column the scroll area shows takes a drop.
+local function DropTarget()
+  if not view.Scroll:IsMouseOver() then return end
+  for _, col in ipairs(Columns()) do
+    if col:IsShown() and col.target and col.Zone:IsMouseOver() then return col end
+  end
+end
+
+local function Allowed(d, target)
+  return not target.role or Raids.CanRole(d.s.c, target.role)
+end
+
+local function Ghost()
+  if drag.ghost then return drag.ghost end
+  local g = CreateFrame("Frame", nil, UIParent, "BackdropTemplate")
+  g:SetFrameStrata("TOOLTIP")
+  g:SetHeight(ENTRY_HEIGHT + 6)
+  g:SetBackdrop({
+    bgFile = "Interface\\Buttons\\WHITE8X8",
+    edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+    edgeSize = 10,
+    insets = { left = 2, right = 2, top = 2, bottom = 2 },
+  })
+  g:SetBackdropColor(0, 0, 0, 0.85)
+  g:SetBackdropBorderColor(1, 0.82, 0, 0.9)
+  g.Class = g:CreateTexture(nil, "ARTWORK")
+  g.Class:SetSize(13, 13)
+  g.Class:SetPoint("LEFT", 6, 0)
+  g.Name = UI.Text(g, "GameFontHighlightSmall")
+  g.Name:SetPoint("LEFT", g.Class, "RIGHT", 4, 0)
+  drag.ghost = g
+  return g
+end
+
+local function ShowDrop(target)
+  for _, col in ipairs(Columns()) do
+    local tint = col.Zone.Tint
+    tint:SetShown(col == target)
+    if col == target then
+      if Allowed(drag.d, col.target) then tint:SetColorTexture(1, 0.82, 0, 0.15) else tint:SetColorTexture(1, 0.15, 0.15, 0.15) end
+    end
+  end
+end
+
+-- Near the top or bottom edge, the list scrolls toward the cursor, faster the further out it is.
+local function AutoScroll(dt)
+  local scroll = view.Scroll
+  local x, y = Cursor(scroll)
+  local left, right, top, bottom = scroll:GetLeft(), scroll:GetRight(), scroll:GetTop(), scroll:GetBottom()
+  if not left or x < left - 20 or x > right + 40 then return end
+  local step = 0
+  if y > top - EDGE then
+    step = -math.min((y - (top - EDGE)) / EDGE, 2)
+  elseif y < bottom + EDGE then
+    step = math.min((bottom + EDGE - y) / EDGE, 2)
+  end
+  if step == 0 then return end
+  local range = scroll:GetVerticalScrollRange()
+  scroll:SetVerticalScroll(math.max(0, math.min(range, scroll:GetVerticalScroll() + step * SCROLL_SPEED * dt)))
+end
+
+local function StartDrag()
+  drag.active = true
+  GameTooltip:Hide()
+  local d, g = drag.d, Ghost()
+  g.Class:SetAtlas(d.s.c and ("classicon-" .. d.s.c:lower()) or "classicon-warrior")
+  g.Class:SetShown(d.s.c ~= nil)
+  g.Name:SetText(JGH.ColorName(d.name, d.s.c))
+  g:SetWidth(g.Name:GetStringWidth() + 32)
+  g:Show()
+  if drag.entry and drag.entry.data == d then drag.entry:SetAlpha(0.35) end
+end
+
+local function FinishDrag()
+  dragger:Hide()
+  local active, d, evID = drag.active, drag.d, drag.evID
+  local col = active and DropTarget()
+  drag.active, drag.d, drag.entry = nil, nil, nil
+  if not active then return end
+  drag.ghost:Hide()
+  for _, c in ipairs(Columns()) do c.Zone.Tint:Hide() end
+  local ev = Selected()
+  -- Their sign-up may have changed while it was held.
+  local s = ev and ev.id == evID and ev.signups[d.name]
+  if col and s and s.st ~= "x" then
+    d = { name = d.name, s = s }
+    if not Allowed(d, col.target) then
+      UIErrorsFrame:AddExternalErrorMessage(("A %s can't sign up as %s."):format(ClassName(s.c), Raids.ROLE_NAMES[col.target.role]))
+    elseif not InPlace(d, col.target) then
+      PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
+      MoveTo(ev, d, col.target)
+    end
+  end
+  UI.UpdateRaids()
+end
+
+-- The mouse is held by the row it went down on, so its release is watched here.
+dragger:SetScript("OnUpdate", function(_, dt)
+  if not IsMouseButtonDown("LeftButton") or not view or not view:IsVisible() then return FinishDrag() end
+  local x, y = Cursor(UIParent)
+  if not drag.active then
+    if math.abs(x - drag.x) + math.abs(y - drag.y) < DRAG_START then return end
+    StartDrag()
+  end
+  drag.ghost:ClearAllPoints()
+  drag.ghost:SetPoint("LEFT", UIParent, "BOTTOMLEFT", x + 12, y)
+  AutoScroll(dt)
+  ShowDrop(DropTarget())
+end)
+
+local function EntryMouseDown(e, button)
+  local ev = Selected()
+  if button ~= "LeftButton" or not e.data or not CanDrag(ev, e.data) then return end
+  drag.d, drag.entry, drag.evID = e.data, e, ev.id
+  drag.x, drag.y = Cursor(UIParent)
+  dragger:Show()
+end
+
 local function EntryTooltip(e)
   local d, ev = e.data, Selected()
+  if drag.active then return end
   GameTooltip:SetOwner(e, "ANCHOR_RIGHT")
   GameTooltip_SetTitle(GameTooltip, JGH.ColorName(d.name, d.s.c))
   local role = Raids.ROLE_NAMES[d.s.role or ""]
@@ -260,7 +420,9 @@ local function EntryTooltip(e)
     GameTooltip:AddLine(("%s: |c%s%s|r"):format(KIND_NAMES[r.k], Raids.ItemColor(r.i), Raids.ItemName(r.i)), 1, 0.82, 0)
   end
   GameTooltip:AddLine(" ")
-  GameTooltip:AddLine(Raids.CanManage(ev) and "Right-click to move or remove them." or "Right-click for more.", 0.6, 0.6, 0.6)
+  local hint = (CanDrag(ev, d) and "Drag to move, or right-click for more.")
+    or (Raids.CanManage(ev) and "Right-click to move or remove them.") or "Right-click for more."
+  GameTooltip:AddLine(hint, 0.6, 0.6, 0.6, true)
   GameTooltip:Show()
 end
 
@@ -273,16 +435,17 @@ local function EntryMenu(e)
     local other = d.name ~= JGH.PlayerName()
     root:CreateButton(WHISPER or "Whisper", function() UI.Whisper(d.name) end):SetEnabled(other)
     root:CreateButton("Invite to group", function() UI.InviteToGroup(d.name) end):SetEnabled(other)
+    root:CreateButton(INSPECT or "Inspect", function() UI.Inspect(d.name) end):SetEnabled(other)
     local move = root:CreateButton("Move to")
     for _, role in ipairs(Raids.ROLES) do
       if Raids.CanRole(d.s.c, role) then
         move:CreateButton(Icon(Raids.ROLE_ICONS[role]) .. " " .. Raids.ROLE_NAMES[role], function()
-          Raids.SetSignup(ev.id, d.name, d.s.st == "late" and "late" or "in", role)
+          MoveTo(ev, d, { role = role })
         end)
       end
     end
     for _, sec in ipairs(SECTIONS) do
-      move:CreateButton(Icon(sec.icon) .. " " .. sec.title, function() Raids.SetSignup(ev.id, d.name, sec.st) end)
+      move:CreateButton(Icon(sec.icon) .. " " .. sec.title, function() MoveTo(ev, d, { st = sec.st }) end)
     end
     root:CreateButton("Remove sign-up", function() Raids.SetSignup(ev.id, d.name, "x") end)
   end)
@@ -370,16 +533,11 @@ end
 
 local function CreateColumn(parent)
   local col = CreateFrame("Frame", nil, parent)
-  col.Header = UI.CreateHeaderBar(col, "", 100)
+  col.Header = UI.CreateIconHeader(col, "")
   col.Header:SetPoint("TOPLEFT")
   col.Header:SetPoint("TOPRIGHT")
   col.Header:SetHeight(HEADER_HEIGHT)
-  col.Icon = col.Header:CreateTexture(nil, "ARTWORK")
-  col.Icon:SetSize(16, 16)
-  col.Icon:SetPoint("LEFT", 6, 0)
-  col.Icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
-  col.Header.Text:ClearAllPoints()
-  col.Header.Text:SetPoint("LEFT", col.Icon, "RIGHT", 5, 0)
+  col.Icon = col.Header.Icon
   col.Add = CreateFrame("Button", nil, col.Header)
   col.Add:SetSize(16, 16)
   col.Add:SetPoint("RIGHT", -4, 0)
@@ -395,6 +553,14 @@ local function CreateColumn(parent)
   end)
   col.Add:SetScript("OnLeave", GameTooltip_Hide)
   col.Add:Hide()
+  -- The column's whole height down to the next section takes a drop, not just its filled rows.
+  col.Zone = CreateFrame("Frame", nil, col)
+  col.Zone:SetPoint("TOPLEFT")
+  col.Zone:SetPoint("TOPRIGHT")
+  col.Zone:SetFrameLevel(col:GetFrameLevel())
+  col.Zone.Tint = col.Zone:CreateTexture(nil, "BACKGROUND")
+  col.Zone.Tint:SetAllPoints()
+  col.Zone.Tint:Hide()
   col.entries = {}
   return col
 end
@@ -421,6 +587,7 @@ local function Entry(col, i)
     e:SetScript("OnEnter", EntryTooltip)
     e:SetScript("OnLeave", GameTooltip_Hide)
     e:SetScript("OnClick", EntryMenu)
+    e:SetScript("OnMouseDown", EntryMouseDown)
     e:ClearAllPoints()
     e:SetPoint("TOPLEFT", col, "TOPLEFT", 2, -HEADER_HEIGHT - 2 - (i - 1) * ENTRY_HEIGHT)
     e:SetPoint("RIGHT", col, "RIGHT", -2, 0)
@@ -440,6 +607,7 @@ local function Fill(col, title, icon, list, flag)
     e.Class:SetAtlas(d.s.c and ("classicon-" .. d.s.c:lower()) or "classicon-warrior")
     e.Class:SetShown(d.s.c ~= nil)
     e.Name:SetText(JGH.ColorName(d.name, d.s.c) .. (d.s.g and " |cff888888guest|r" or ""))
+    e:SetAlpha(drag.active and drag.d.name == d.name and 0.35 or 1)
     local f = flag and flag(d)
     e.Flag:SetShown(f ~= nil)
     if f then e.Flag:SetTexture(f) end
@@ -485,12 +653,14 @@ local function LayoutRoster(ev)
     col:SetPoint("TOPLEFT", view.Content, "TOPLEFT", (i - 1) * (colWidth + GAP), 0)
     col:SetWidth(colWidth)
     col.Add.target = { st = "in", role = role }
+    col.target = col.Add.target
     col.Add:SetShown(canAdd)
     local h = Fill(col, RoleTitle(ev, role, #groups[role]), Raids.ROLE_ICONS[role], groups[role], function(d)
       return d.s.st == "late" and LATE or nil
     end)
     top = math.max(top, h)
   end
+  for _, col in ipairs(view.RoleCols) do col.Zone:SetHeight(top + 6) end
   top = top + 12
   view.Divider:ClearAllPoints()
   view.Divider:SetPoint("TOPLEFT", view.Content, "TOPLEFT", 0, -(top - 6))
@@ -504,12 +674,14 @@ local function LayoutRoster(ev)
     col:SetWidth(colWidth)
     local list = others[sec.st]
     col.Add.target = { st = sec.st }
+    col.target = col.Add.target
     col.Add:SetShown(canAdd)
     local h = Fill(col, ("%s |cffffffff%d|r"):format(sec.title, #list), sec.icon, list, function(d)
       return sec.st ~= "absent" and d.s.role and Raids.ROLE_ICONS[d.s.role] or nil
     end)
     bottom = math.max(bottom, h)
   end
+  for _, col in ipairs(view.OtherCols) do col.Zone:SetHeight(bottom) end
   local reserves = Raids.Reserves(ev)
   table.sort(reserves, function(a, b)
     if a.k ~= b.k then return a.k == "H" end
@@ -656,6 +828,21 @@ local function ShowOfficerButtons(list)
   end
 end
 
+-- Sign-ups and the roster know most classes; a leader from outside the guild stays white.
+local function LeaderName(ev)
+  local name = ev.leader ~= "" and ev.leader or ev.by or "?"
+  local class
+  if name == JGH.PlayerName() then
+    class = select(2, UnitClass("player"))
+  else
+    local s = ev.signups and ev.signups[name]
+    local info = not (s and s.c) and JGH.RosterInfo(name)
+    class = s and s.c or info and info.classFile
+  end
+  local c = JGH.ClassColor(class)
+  return c and c:WrapTextInColorCode(name) or ("|cffffffff" .. name .. "|r")
+end
+
 local function UpdateDescription(ev)
   local desc = ev.desc or ""
   local has = desc ~= ""
@@ -682,13 +869,15 @@ local function UpdateOutline()
   view.Detail:SetBackdropBorderColor(p.r, p.g, p.b, 0.9)
 end
 
-local function UpdateBanner(ev)
+local function UpdatePhase(ev)
   local phase = Raids.Phase(ev)
-  local p, b = PHASES[phase], view.Banner
-  b.Tint:SetColorTexture(p.r, p.g, p.b, 0.2)
-  b.Text:SetText(p.name:upper())
-  b.Text:SetTextColor(p.r, p.g, p.b)
-  b.Times:SetText(PhaseTimes(ev, phase))
+  local p, tag = PHASES[phase], view.PhaseTag
+  tag:SetBackdropColor(p.r * 0.3, p.g * 0.3, p.b * 0.3, 0.95)
+  tag:SetBackdropBorderColor(p.r, p.g, p.b, 0.9)
+  tag.Text:SetText(p.name:upper())
+  tag.Text:SetTextColor(p.r, p.g, p.b)
+  tag:SetWidth(tag.Text:GetStringWidth() + 24)
+  view.Times:SetText(PhaseTimes(ev, phase))
 end
 
 local function UpdateDetail()
@@ -706,6 +895,7 @@ local function UpdateDetail()
   end
   view.Empty:SetShown(ev == nil and not editing)
   view.Body:SetShown(ev ~= nil and not editing)
+  view.PhaseTag:SetShown(ev ~= nil and not editing)
   if not ev then
     local any = #(archive and Raids.Archived() or Raids.List()) > 0
     if archive then
@@ -719,19 +909,17 @@ local function UpdateDetail()
     end
     return
   end
-  UpdateBanner(ev)
+  UpdatePhase(ev)
   local info = Raids.Info(ev.raid)
   view.Icon:SetTexture(info.icon)
   view.Title:SetText(Raids.Title(ev))
   local sub = { (ev.raid == "other" and "Raid" or info.name), (ev.size or 0) .. " players" }
   if info.where then sub[#sub + 1] = info.where end
   view.Sub:SetText(table.concat(sub, "  -  "))
-  -- A long title gets cut off before the host does.
   view.Host:SetText(ev.host and ("Hosted by <%s>"):format(ev.host) or "")
-  view.Title:SetPoint("RIGHT", ev.host and view.Host or view.Count, "LEFT", -10, 0)
   view.When:SetText(Raids.When(ev.start))
   view.MapButton:SetShown(info.map ~= nil)
-  view.Leader:SetText("Leader: |cffffffff" .. (ev.leader ~= "" and ev.leader or ev.by or "?") .. "|r")
+  view.Leader:SetText("Leader: " .. LeaderName(ev))
   UpdateDescription(ev)
   local c = Raids.Counts(ev)
   local over = c.going > (ev.size or 0)
@@ -795,42 +983,45 @@ local function BuildDetail()
   local b = CreateFrame("Frame", nil, d)
   view.Body = b
   b:SetAllPoints()
-  local banner = CreateFrame("Frame", nil, b)
-  view.Banner = banner
-  banner:SetPoint("TOPLEFT", 4, -4)
-  banner:SetPoint("TOPRIGHT", -4, -4)
-  banner:SetHeight(20)
-  banner:EnableMouse(true)
-  banner.Tint = banner:CreateTexture(nil, "BACKGROUND")
-  banner.Tint:SetAllPoints()
-  banner.Text = UI.Text(banner, "GameFontNormalLarge")
-  banner.Text:SetPoint("LEFT", 8, 0)
-  banner.Times = UI.Text(banner, "GameFontHighlight")
-  banner.Times:SetPoint("LEFT", banner.Text, "RIGHT", 10, 0)
-  banner.Times:SetPoint("RIGHT", -8, 0)
-  banner.Times:SetJustifyH("RIGHT")
-  banner.Times:SetWordWrap(false)
-  banner:SetScript("OnEnter", function(self)
+  -- The phase sits above the raid as a small tag in the outline's color, level with the officer buttons.
+  local tag = CreateFrame("Frame", nil, view, "BackdropTemplate")
+  view.PhaseTag = tag
+  tag:SetPoint("BOTTOMLEFT", d, "TOPLEFT", 0, 1)
+  tag:SetHeight(22)
+  tag:SetBackdrop({
+    bgFile = "Interface\\Buttons\\WHITE8X8",
+    edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+    edgeSize = 12,
+    insets = { left = 3, right = 3, top = 3, bottom = 3 },
+  })
+  tag:EnableMouse(true)
+  tag.Text = UI.Text(tag, "GameFontNormal")
+  tag.Text:SetPoint("CENTER", 0, 0)
+  tag:SetScript("OnEnter", function(self)
     local ev = Selected()
     if ev then PhaseTooltip(self, "ANCHOR_TOP", ev) end
   end)
-  banner:SetScript("OnLeave", GameTooltip_Hide)
+  tag:SetScript("OnLeave", GameTooltip_Hide)
+  -- The count shares the countdown's line, so the rows under it get the full width.
+  view.Count = UI.Text(b, "GameFontNormalHuge")
+  view.Count:SetPoint("RIGHT", b, "TOPRIGHT", -12, -15)
+  view.Times = UI.Text(b, "GameFontHighlight")
+  view.Times:SetPoint("TOPLEFT", 10, -9)
+  view.Times:SetPoint("TOPRIGHT", -100, -9)
+  view.Times:SetJustifyH("LEFT")
+  view.Times:SetWordWrap(false)
   view.Icon = b:CreateTexture(nil, "ARTWORK")
   view.Icon:SetSize(36, 36)
   view.Icon:SetPoint("TOPLEFT", 10, -29)
   view.Icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
-  view.Count = UI.Text(b, "GameFontNormalHuge")
-  view.Count:SetPoint("TOPRIGHT", -12, -27)
-  view.CountLabel = UI.Text(b, "GameFontDisableSmall", "signed up")
-  view.CountLabel:SetPoint("TOPRIGHT", view.Count, "BOTTOMRIGHT", 0, -1)
-  -- Leader sits under the count, where the header has room to spare.
   view.Leader = UI.Text(b, "GameFontNormalSmall")
-  view.Leader:SetPoint("TOPRIGHT", view.CountLabel, "BOTTOMRIGHT", 0, -3)
+  view.Leader:SetPoint("TOPRIGHT", -12, -32)
   view.Leader:SetJustifyH("RIGHT")
   view.Title = UI.Text(b, "GameFontNormalLarge")
   view.Title:SetPoint("TOPLEFT", view.Icon, "TOPRIGHT", 8, 0)
+  view.Title:SetPoint("RIGHT", view.Leader, "LEFT", -10, 0)
   view.Host = UI.Text(b, "GameFontNormalSmall")
-  view.Host:SetPoint("RIGHT", view.Count, "LEFT", -12, 0)
+  view.Host:SetPoint("TOPRIGHT", view.Leader, "BOTTOMRIGHT", 0, -5)
   view.Host:SetTextColor(0.53, 0.8, 1)
   view.Title:SetJustifyH("LEFT")
   view.Title:SetWordWrap(false)
@@ -844,10 +1035,10 @@ local function BuildDetail()
   view.MapButton:SetPoint("LEFT", view.Sub, "RIGHT", 6, 0)
   view.When = UI.Text(b, "GameFontHighlight")
   view.When:SetPoint("TOPLEFT", view.Sub, "BOTTOMLEFT", 0, -3)
-  -- Fills the gap between date and leader so the sign-ups get the room; hovering shows the full text.
+  -- Runs from the date to the edge so the sign-ups keep their room; hovering shows the full text.
   view.DescBox = CreateFrame("Frame", nil, b)
   view.DescBox:SetPoint("TOPLEFT", view.When, "TOPRIGHT", 10, 0)
-  view.DescBox:SetPoint("RIGHT", view.Leader, "LEFT", -10, 0)
+  view.DescBox:SetPoint("RIGHT", b, "RIGHT", -12, 0)
   view.DescBox:SetHeight(15)
   view.DescBox:EnableMouse(true)
   local tint = view.DescBox:CreateTexture(nil, "BACKGROUND")
@@ -1075,6 +1266,7 @@ local function Build(parent)
   view.Editor:HookScript("OnShow", function()
     view.Body:Hide()
     view.Empty:Hide()
+    view.PhaseTag:Hide()
     UpdateOutline()
   end)
   view.Editor:HookScript("OnHide", function() UI.UpdateRaids() end)
