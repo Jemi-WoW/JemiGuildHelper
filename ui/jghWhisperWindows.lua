@@ -31,8 +31,13 @@ local function Attach()
   b:SetPoint("BOTTOMRIGHT", list, "TOPRIGHT", 0, 2)
   b:SetScript("OnClick", function()
     PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
-    -- The same as each tab's Close Whisper Window, so their messages stay in the main chat.
-    for _, f in ipairs(WhisperWindows()) do FCF_PopInWindow(f) end
+    for _, f in ipairs(WhisperWindows()) do
+      -- Blizzard hides it with HideUIPanel, which ignores addons in combat and left it stuck over the chat.
+      FCF_UnDockFrame(f)
+      f:Hide()
+      -- The same as each tab's Close Whisper Window, so their messages stay in the main chat.
+      FCF_PopInWindow(f)
+    end
     Refresh()
   end)
   UI.SetButtonTooltip(b, function()
