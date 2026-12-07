@@ -20,7 +20,7 @@ local ANSWER_COOLDOWN = 10
 
 Map.members = {}
 local last, lastOut = {}, {}
-local inside, leftAt, summonAt, doors, doorsTriedAt, played, muted
+local inside, leftAt, summonAt, doors, doorsTriedAt, played, askedAt
 local answerAt, answerTimer
 
 function Map.Showing()
@@ -317,25 +317,32 @@ local function SampleOutside()
   if mapID then lastOut.mapID, lastOut.x, lastOut.y, lastOut.at = mapID, x, y, GetTime() end
 end
 
-local function Unmute()
-  if not muted then return end
-  for _, frame in ipairs(muted) do frame:RegisterEvent("TIME_PLAYED_MSG") end
-  muted = nil
+-- Built the way the chat window prints them, so only these two lines match.
+local function PlayedLines(total, level)
+  local breakDown = ChatFrameUtil and ChatFrameUtil.TimeBreakDown or ChatFrame_TimeBreakDown
+  if not breakDown or not TIME_PLAYED_TOTAL or not TIME_PLAYED_LEVEL or not TIME_DAYHOURMINUTESECOND then return end
+  local function Line(text, secs) return text:format(TIME_DAYHOURMINUTESECOND:format(breakDown(secs))) end
+  return Line(TIME_PLAYED_TOTAL, total), Line(TIME_PLAYED_LEVEL, level)
 end
 
--- Asked once per login, with the chat frames muted so the reply doesn't print.
-local function RequestPlayed()
-  if not RequestTimePlayed or muted then return end
-  muted = {}
-  for i = 1, NUM_CHAT_WINDOWS or 10 do
-    local frame = _G["ChatFrame" .. i]
-    if frame and frame:IsEventRegistered("TIME_PLAYED_MSG") then
-      frame:UnregisterEvent("TIME_PLAYED_MSG")
-      muted[#muted + 1] = frame
-    end
+-- Changing the chat windows' events would taint them and hide party chat in combat, so the reply is removed instead.
+local function HidePlayed(total, level)
+  if JGH.IsSecret(level) or type(level) ~= "number" then return end
+  local totalLine, levelLine = PlayedLines(total, level)
+  if not totalLine then return end
+  local function Ours(text)
+    return not JGH.IsSecret(text) and (text == totalLine or text == levelLine)
   end
+  for _, name in ipairs(CHAT_FRAMES or {}) do
+    local frame = _G[name]
+    if frame and frame.RemoveMessagesByPredicate then frame:RemoveMessagesByPredicate(Ours) end
+  end
+end
+
+local function RequestPlayed()
+  if not RequestTimePlayed then return end
+  askedAt = GetTime()
   RequestTimePlayed()
-  C_Timer.After(10, Unmute)
 end
 
 local function PlayedNow()
@@ -597,12 +604,14 @@ JGH.RegisterEvent("PLAYER_LEAVING_WORLD", function()
   leftAt = GetTime()
 end)
 JGH.RegisterEvent("CONFIRM_SUMMON", function() summonAt = GetTime() end)
--- Also catches a /played typed by the player.
-JGH.RegisterEvent("TIME_PLAYED_MSG", function(_, total)
+-- Also catches a /played typed by the player, which stays in chat.
+JGH.RegisterEvent("TIME_PLAYED_MSG", function(_, total, level)
   if JGH.IsSecret(total) or type(total) ~= "number" then return end
   played = { total = total, at = GetTime() }
-  -- Next frame, so this reply still skips the muted chat frames.
-  C_Timer.After(0, Unmute)
+  if not askedAt or GetTime() - askedAt > 10 then return end
+  askedAt = nil
+  -- Next frame, once every chat window has printed it.
+  C_Timer.After(0, function() HidePlayed(total, level) end)
 end)
 JGH.On("GuildReady", function() C_Timer.After(3, Ask) end)
 -- Also fires on rank changes, which shouldn't blank the map.
