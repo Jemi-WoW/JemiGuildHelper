@@ -26,7 +26,7 @@ local REMIND_AT = { 30, 20, 15, 10, 5 }
 Raids.LIST = {
 -- Entrances: Onyxia from the game's own data, the two Hyjal raids from guides until they open.
   { key = "barrow", name = "Barrow Deeps", size = 10, where = "Mount Hyjal", icon = "Interface\\Icons\\Spell_Nature_Sleep",
-    map = 2482, x = 0.70, y = 0.62 },
+    map = 2482, x = 0.70, y = 0.62, zones = { "The Barrow Deeps" } },
   { key = "hyjal", name = "Hyjal Summit", size = 20, where = "Mount Hyjal", icon = "Interface\\Icons\\Spell_Nature_Tranquility",
     map = 2482, x = 0.85, y = 0.33, zones = { "The Battle for Mount Hyjal" } },
   { key = "onyxia", name = "Onyxia's Lair", size = 40, where = "Dustwallow Marsh", icon = "Interface\\Icons\\INV_Misc_Head_Dragon_Black",
@@ -901,7 +901,7 @@ end)
 
 -- The guest side of syncing, in jghRaidGuests.lua, works with the same messages.
 Raids.Wire = {
-  GUEST_PREFIX = GUEST_PREFIX, PROTO = PROTO, NOTE_MAX = NOTE_MAX, KEEP_ARCHIVE = KEEP_ARCHIVE,
+  PREFIX = PREFIX, GUEST_PREFIX = GUEST_PREFIX, PROTO = PROTO, NOTE_MAX = NOTE_MAX, KEEP_ARCHIVE = KEEP_ARCHIVE,
   Queue = Queue, DropEvent = DropEvent, Join = Join, Clean = Clean, Changed = Changed, Prune = Prune, Sig = Sig,
   QueueEvent = QueueEvent, QueueSignup = QueueSignup, QueueRoster = QueueRoster, UnpackRoster = UnpackRoster,
   SignupKey = SignupKey, DecodeSoft = DecodeSoft, ReadSignup = ReadSignup,

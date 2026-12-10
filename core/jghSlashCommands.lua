@@ -48,7 +48,7 @@ SlashCmdList["JEMIGUILDHELPER"] = function(msg)
 
   if cmd == "itemrolltest" then
     if arg == "enable" or arg == "disable" then JGH.Loot.SetTest(arg == "enable") end
-    JGH.Msg(JGH.Loot.test and "Item roll test is on: loot anything inside a planned raid and the roll panel opens, or use /jgh roll [item]. Reserves on TEMP ITEM count for whatever you loot."
+    JGH.Msg(JGH.Loot.test and "Item roll test is on: loot anything inside a planned raid and the roll panel opens, or use /jgh roll [item]. Any reserve in the raid counts for whatever you loot."
       or "Item roll test is off.")
     return
   end

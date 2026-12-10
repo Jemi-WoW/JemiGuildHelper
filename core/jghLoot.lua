@@ -109,14 +109,14 @@ function Loot.CurrentRaid()
   return best
 end
 
--- Hard beats soft; test mode lets reserves on the temp item stand in for whatever you loot.
+-- Hard beats soft; in test mode any reserve in the raid stands in for whatever you loot.
 function Loot.ReservesFor(itemID)
   local ev = Loot.CurrentRaid()
   if not ev then return "O", {} end
   local hard, soft, seen = {}, {}, {}
   local function Scan(id)
     for _, r in ipairs(JGH.Raids.Reserves(ev)) do
-      if r.i == id and not seen[r.k .. r.n] then
+      if (not id or r.i == id) and not seen[r.k .. r.n] then
         seen[r.k .. r.n] = true
         local list = r.k == "H" and hard or soft
         list[#list + 1] = r.n
@@ -124,7 +124,7 @@ function Loot.ReservesFor(itemID)
     end
   end
   Scan(itemID)
-  if Loot.test and #hard == 0 and #soft == 0 then Scan(JGH.Raids.TEMP_ITEM) end
+  if Loot.test and #hard == 0 and #soft == 0 then Scan() end
   if #hard > 0 then return "H", hard, ev end
   if #soft > 0 then return "S", soft, ev end
   return "O", {}, ev
