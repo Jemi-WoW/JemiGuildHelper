@@ -9,6 +9,7 @@ JGH.ICON_TEXTURE = "Interface\\AddOns\\" .. ADDON .. "\\externals\\img\\JemiGuil
 JGH.SYNC_PREFIX = "JemiGuildHelper"
 
 BINDING_HEADER_JEMIGUILDHELPER = "Jemi Guild Helper"
+BINDING_NAME_JEMIGUILDHELPER_TOGGLE = "Open or close Jemi Guild Helper"
 BINDING_NAME_JEMIGUILDHELPER_SCAN = "Fast Invite: scan next"
 BINDING_NAME_JEMIGUILDHELPER_POST = "Recruit Message: post to next channel"
 

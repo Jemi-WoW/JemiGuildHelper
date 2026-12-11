@@ -5,6 +5,27 @@ function JGH.IsSecret(v)
   return issecretvalue ~= nil and issecretvalue(v) or false
 end
 
+-- Forever's Gamepad UI blocks its own next action after addon code runs inside a game window, menu or popup.
+local function ReadGamepadUI()
+  local kinds = Enum and Enum.InputDeviceInterfaceType
+  if not (kinds and kinds.Gamepad) then return false end
+  if C_InputInterfaceStyle and C_InputInterfaceStyle.GetCurrentStyle then
+    return C_InputInterfaceStyle.GetCurrentStyle() == kinds.Gamepad
+  end
+  local get = (C_CVar and C_CVar.GetCVar) or GetCVar
+  return get ~= nil and tonumber(get("InputDeviceInterfaceStyle")) == kinds.Gamepad
+end
+-- Read once: switching interface style reloads the UI.
+local gamepadUI = ReadGamepadUI()
+function JGH.GamepadUI() return gamepadUI end
+
+-- The Gamepad UI hooks CreateFrame and, for a parent inside an open game window, rebuilds that window's navigation in our code.
+function JGH.CreateDetached(kind, name, parent, template)
+  local f = CreateFrame(kind, name, nil, template)
+  if parent then f:SetParent(parent) end
+  return f
+end
+
 function JGH.Now()
   return GetServerTime and GetServerTime() or time()
 end

@@ -196,9 +196,16 @@ function UI.CreateCell(row, font, justify)
   return fs
 end
 
+-- Under the Gamepad UI the chat box is the game's to open, so the player whispers from there.
 function UI.Whisper(name)
+  if JGH.GamepadUI() then
+    JGH.Msg(("Whisper %s from the chat box."):format(name))
+    return false
+  end
   local tell = (ChatFrameUtil and ChatFrameUtil.SendTell) or ChatFrame_SendTell
-  if tell then tell(name) end
+  if not tell then return false end
+  tell(name)
+  return true
 end
 
 function UI.InviteToGroup(name)
@@ -226,6 +233,10 @@ local function InspectUnitFor(name)
 end
 
 function UI.Inspect(name)
+  if JGH.GamepadUI() then
+    UIErrorsFrame:AddExternalErrorMessage("Target " .. name .. " and inspect them from the game's menu.")
+    return
+  end
   local unit = InspectUnitFor(name)
   if not unit then
     UIErrorsFrame:AddExternalErrorMessage("Invite " .. name .. " to your group, or target them, to inspect.")
@@ -238,11 +249,197 @@ function UI.Inspect(name)
   InspectUnit(unit)
 end
 
+-- The game's menus join the Gamepad UI's focus as they open, so there ours are drawn on a frame of our own.
+local padMenu
+local PAD_ROW = 20
+local CHECK_ON = "|TInterface\\Buttons\\UI-CheckBox-Check:16:16|t "
+local CHECK_OFF = "|TInterface\\Buttons\\UI-CheckBox-Up:16:16|t "
+
+-- The part of MenuUtil's description API our menus use.
+local function PadEntry(list, kind, text, a, b, data)
+  local e = { kind = kind, text = text, fn = a, isSelected = a, setSelected = b, data = data, enabled = true, children = {} }
+  if kind == "button" then e.isSelected = nil end
+  function e.SetEnabled(self, on) self.enabled = on and true or false return self end
+  function e.CreateButton(self, t, f) return PadEntry(self.children, "button", t, f) end
+  function e.AddInitializer() end
+  list[#list + 1] = e
+  return e
+end
+
+local function PadRoot(list)
+  return {
+    CreateTitle = function(_, t) return PadEntry(list, "title", t) end,
+    CreateButton = function(_, t, f) return PadEntry(list, "button", t, f) end,
+    CreateRadio = function(_, t, is, set, data) return PadEntry(list, "radio", t, is, set, data) end,
+    CreateCheckbox = function(_, t, is, set, data) return PadEntry(list, "checkbox", t, is, set, data) end,
+    CreateDivider = function() return PadEntry(list, "divider") end,
+  }
+end
+
+local ShowPadList
+
+local function PadBuild()
+  local list = {}
+  padMenu.build(padMenu.owner, PadRoot(list))
+  return list
+end
+
+local function PadClick(self, mouse)
+  local e = self.entry
+  if e.back then
+    table.remove(padMenu.stack)
+    return ShowPadList()
+  end
+  if #e.children > 0 then
+    padMenu.stack[#padMenu.stack + 1] = e.children
+    return ShowPadList()
+  end
+  local response
+  if e.kind == "button" then
+    padMenu:Hide()
+    if e.fn then e.fn() end
+  else
+    response = e.setSelected and e.setSelected(e.data, { buttonName = mouse })
+  end
+  if padMenu.onDone then padMenu.onDone() end
+  -- Like the game's: a ticked box stays open for more, a radio choice closes.
+  if e.kind == "checkbox" or (MenuResponse and response == MenuResponse.Refresh) then
+    padMenu.stack = { PadBuild() }
+    ShowPadList()
+  elseif e.kind == "radio" then
+    padMenu:Hide()
+  end
+end
+
+local function PadRow(i)
+  local r = padMenu.rows[i]
+  if r then return r end
+  r = CreateFrame("Button", nil, padMenu)
+  r:SetHeight(PAD_ROW)
+  r:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+  r:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
+  r.Text = r:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+  r.Text:SetPoint("LEFT", 6, 0)
+  r.Text:SetJustifyH("LEFT")
+  r.Line = r:CreateTexture(nil, "ARTWORK")
+  r.Line:SetColorTexture(1, 1, 1, 0.15)
+  r.Line:SetHeight(1)
+  r.Line:SetPoint("LEFT", 6, 0)
+  r.Line:SetPoint("RIGHT", -6, 0)
+  r:SetScript("OnClick", PadClick)
+  padMenu.rows[i] = r
+  return r
+end
+
+local function PadLabel(e)
+  local text = e.text or ""
+  if e.kind == "radio" or e.kind == "checkbox" then
+    local on = e.isSelected and e.isSelected(e.data)
+    text = (on and CHECK_ON or CHECK_OFF) .. text
+  end
+  return text .. (#e.children > 0 and "  >" or "")
+end
+
+-- Long lists, like the 28 raid days, wrap into columns so the menu stays on screen.
+local PAD_MAX = 16
+
+ShowPadList = function()
+  local list = padMenu.stack[#padMenu.stack]
+  local shown = {}
+  if #padMenu.stack > 1 then shown[1] = { kind = "button", text = "< " .. (BACK or "Back"), back = true, enabled = true, children = {} } end
+  for _, e in ipairs(list) do shown[#shown + 1] = e end
+  local perCol = math.max(1, math.ceil(#shown / math.max(1, math.ceil(#shown / PAD_MAX))))
+  local width = 140
+  for i, e in ipairs(shown) do
+    local r = PadRow(i)
+    r.entry = e
+    r.tall = e.kind == "divider" and 8 or PAD_ROW
+    local clickable = e.kind ~= "title" and e.kind ~= "divider"
+    r:SetHeight(r.tall)
+    r.Line:SetShown(e.kind == "divider")
+    r.Text:SetShown(e.kind ~= "divider")
+    r.Text:SetFontObject(e.kind == "title" and "GameFontNormalSmall" or "GameFontHighlightSmall")
+    r.Text:SetText(PadLabel(e))
+    r:SetEnabled(clickable and e.enabled)
+    r.Text:SetAlpha((not clickable or e.enabled) and 1 or 0.4)
+    width = math.max(width, r.Text:GetStringWidth() + 24)
+    r:Show()
+  end
+  local y, tallest = -6, 0
+  for i = 1, #shown do
+    local r = padMenu.rows[i]
+    if (i - 1) % perCol == 0 then y = -6 end
+    r:ClearAllPoints()
+    r:SetPoint("TOPLEFT", 6 + math.floor((i - 1) / perCol) * width, y)
+    r:SetWidth(width)
+    y = y - r.tall
+    tallest = math.max(tallest, -y)
+  end
+  for i = #shown + 1, #padMenu.rows do padMenu.rows[i]:Hide() end
+  padMenu:SetSize(width * math.ceil(#shown / perCol) + 12, tallest + 6)
+end
+
+-- onDone runs after each choice, so a dropdown can show what was picked.
+local function PadMenu(owner, build, onDone)
+  if not padMenu then
+    padMenu = CreateFrame("Frame", nil, UIParent, "BackdropTemplate")
+    padMenu:SetFrameStrata("FULLSCREEN_DIALOG")
+    padMenu:SetClampedToScreen(true)
+    padMenu:EnableMouse(true)
+    padMenu:SetBackdrop({
+      bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
+      edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+      tile = true, tileSize = 16, edgeSize = 16,
+      insets = { left = 4, right = 4, top = 4, bottom = 4 },
+    })
+    padMenu:SetBackdropColor(0.05, 0.05, 0.05, 1)
+    padMenu:SetBackdropBorderColor(0.6, 0.6, 0.6, 1)
+    padMenu.rows = {}
+    padMenu:RegisterEvent("GLOBAL_MOUSE_DOWN")
+    padMenu:SetScript("OnEvent", function(self)
+      if self:IsShown() and not self:IsMouseOver() and not (self.owner and self.owner:IsMouseOver()) then self:Hide() end
+    end)
+    padMenu:SetScript("OnUpdate", function(self)
+      if self.owner and not self.owner:IsVisible() then self:Hide() end
+    end)
+    padMenu:Hide()
+    UI.RegisterPopup(padMenu)
+  end
+  UI.ClosePopups(padMenu)
+  padMenu.owner, padMenu.build, padMenu.onDone = owner, build, onDone
+  padMenu.stack = { PadBuild() }
+  padMenu:ClearAllPoints()
+  padMenu:SetPoint("TOPLEFT", owner, "BOTTOMLEFT", 0, -2)
+  ShowPadList()
+  padMenu:Show()
+end
+
+-- build(owner, root) gets MenuUtil's description API, or the part of it our menus use.
+function UI.ContextMenu(owner, build)
+  if JGH.GamepadUI() then return PadMenu(owner, build) end
+  if MenuUtil and MenuUtil.CreateContextMenu then MenuUtil.CreateContextMenu(owner, build) end
+end
+
+-- Under the Gamepad UI the dropdown's press opens our menu in place of the game's, as D4Lib does.
+function UI.SetupMenu(dd, build)
+  dd:SetupMenu(build)
+  if not JGH.GamepadUI() then return end
+  dd:SetScript("OnMouseDown", function(self, button)
+    if button ~= "LeftButton" or not self:IsEnabled() then return end
+    if padMenu and padMenu:IsShown() and padMenu.owner == self then return padMenu:Hide() end
+    PadMenu(self, build, function() self:GenerateMenu() end)
+  end)
+end
+
+-- A dropdown that only opens a list of our own; the game's press handler would reach for its menu.
+function UI.OnDropdownPress(dd, fn)
+  if JGH.GamepadUI() then dd:SetScript("OnMouseDown", fn) else dd:HookScript("OnMouseDown", fn) end
+end
+
 -- Right-click actions for a guild member, the same everywhere.
 function UI.NameMenu(owner, name, classFile, fromMap)
-  if not MenuUtil or not MenuUtil.CreateContextMenu then return end
   local other = name ~= JGH.PlayerName()
-  MenuUtil.CreateContextMenu(owner, function(_, root)
+  UI.ContextMenu(owner, function(_, root)
     root:CreateTitle(JGH.ColorName(name, classFile))
     root:CreateButton(WHISPER or "Whisper", function() UI.Whisper(name) end):SetEnabled(other)
     root:CreateButton("Invite to group", function() UI.InviteToGroup(name) end):SetEnabled(other)
@@ -297,11 +494,12 @@ end
 
 function UI.ClosePopups(keep)
   HidePopups(keep)
+  if JGH.GamepadUI() then return end
   local manager = Menu and Menu.GetManager and Menu.GetManager()
   if manager and manager.CloseMenus then manager:CloseMenus() end
 end
 
-if EventRegistry then
+if EventRegistry and not JGH.GamepadUI() then
   EventRegistry:RegisterCallback("MenuProxy.OnShow", function() HidePopups() end, popups)
 end
 
@@ -468,7 +666,7 @@ function UI.CreateMemberPicker(parent, width, onPick)
   function dd:GetMember()
     return self.member
   end
-  dd:HookScript("OnMouseDown", function(self, button)
+  UI.OnDropdownPress(dd, function(self, button)
     if button == "LeftButton" then TogglePicker(self, self.onPick) end
   end)
   dd:HookScript("OnHide", function(self)

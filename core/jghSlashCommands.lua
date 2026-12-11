@@ -1,5 +1,8 @@
 local _, JGH = ...
 
+-- Under the Gamepad UI the chat box closes after a typed addon command, and that close is then blocked.
+if JGH.GamepadUI() then return end
+
 SLASH_JEMIGUILDHELPER1 = "/guildhelper"
 SLASH_JEMIGUILDHELPER2 = "/jgh"
 

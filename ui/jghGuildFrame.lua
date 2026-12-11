@@ -56,6 +56,11 @@ end
 
 local function Swallow() end
 
+-- Under the Gamepad UI the page gets a window of its own, as the game's guild window runs our code inside its gamepad flow.
+local function Hosted()
+  return JGH.GamepadUI()
+end
+
 local function TiledRock(frame, layer, sub)
   local t = frame:CreateTexture(nil, layer, nil, sub)
   t:SetTexture(ROCK, "REPEAT", "REPEAT")
@@ -120,7 +125,7 @@ local function BuildBottomTabs(f)
   local holder = CreateFrame("Frame", nil, cf)
   holder:SetSize(1, 1)
   holder:SetPoint("TOPLEFT", cf, "BOTTOMLEFT", 12, 2)
-  holder:SetFrameLevel(math.max(1, cf.NineSlice:GetFrameLevel() - 10))
+  holder:SetFrameLevel(math.max(1, (cf.NineSlice or cf):GetFrameLevel() - 10))
   holder.tabPadding, holder.minTabWidth = 20, 70
   holder:Hide()
   for i, label in ipairs(f.tabs) do
@@ -143,12 +148,12 @@ end
 
 local function BuildPage()
   if page then return true end
-  BuildUnder()
+  if not Hosted() then BuildUnder() end
 
   page = CreateFrame("Frame", "JemiGuildHelperPage", cf)
   page:SetPoint("TOPLEFT", cf, "TOPLEFT", 2, -21)
   page:SetPoint("BOTTOMRIGHT", cf, "BOTTOMRIGHT", -2, 2)
-  page:SetFrameLevel(cf.ChatEditBox:GetFrameLevel() + 10)
+  page:SetFrameLevel((cf.ChatEditBox or cf):GetFrameLevel() + 10)
   page:EnableMouse(true)
   page:Hide()
 
@@ -250,15 +255,17 @@ function GF.ShowPage(key, tabIndex)
   if not cf or not BuildPage() then return end
   key = key or DefaultKey()
   if tabIndex then Feature(key).lastTab = tabIndex end
-  under:Show()
+  if under then under:Show() end
   page:Show()
   local bar = cf.Chat and cf.Chat.ScrollBar
   if bar and bar:GetFrameStrata() == "HIGH" then
     bar:SetFrameStrata("MEDIUM")
     GF.loweredBar = bar
   end
-  sideTab:SetChecked(true)
-  UncheckBlizzardTabs()
+  if sideTab then
+    sideTab:SetChecked(true)
+    UncheckBlizzardTabs()
+  end
   GF.SelectFeature(key)
   JGH.RequestRoster()
 end
@@ -266,7 +273,7 @@ end
 function GF.HidePage(recheck)
   if not page or not page:IsShown() then return end
   page:Hide()
-  under:Hide()
+  if under then under:Hide() end
   if GF.loweredBar then
     GF.loweredBar:SetFrameStrata("HIGH")
     GF.loweredBar = nil
@@ -274,8 +281,10 @@ function GF.HidePage(recheck)
   for _, f in ipairs(UI.features) do
     if f.holder then f.holder:Hide() end
   end
-  sideTab:SetChecked(false)
-  if recheck then CheckBlizzardTab() end
+  if sideTab then
+    sideTab:SetChecked(false)
+    if recheck then CheckBlizzardTab() end
+  end
 end
 
 local function BuildSideTab()
@@ -304,14 +313,16 @@ local function UpdateDiscord()
   local edit = not link and JGH.IsOfficer()
   discord:SetText(edit and "Edit Discord Link" or "Join Discord")
   discord:SetWidth(edit and 124 or 100)
-  discord:SetShown((link ~= nil or edit) and cf:GetDisplayMode() ~= COMMUNITIES_FRAME_DISPLAY_MODES.MINIMIZED)
+  local minimized = cf.GetDisplayMode and cf:GetDisplayMode() == COMMUNITIES_FRAME_DISPLAY_MODES.MINIMIZED
+  discord:SetShown((link ~= nil or edit) and not minimized)
 end
 
 local function BuildDiscordButton()
+  local corner = cf.MaximizeMinimizeFrame or cf.CloseButton
   discord = UI.CreateButton(cf, "Join Discord", 100, 18)
-  discord:SetPoint("RIGHT", cf.MaximizeMinimizeFrame, "LEFT", -4, 0)
+  discord:SetPoint("RIGHT", corner, "LEFT", -4, 0)
   -- The title bar art would otherwise cover it.
-  discord:SetFrameLevel(cf.MaximizeMinimizeFrame:GetFrameLevel())
+  discord:SetFrameLevel(corner:GetFrameLevel())
   discord:RegisterForClicks("LeftButtonUp", "RightButtonUp")
   discord:SetScript("OnClick", function(_, button)
     PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
@@ -328,8 +339,33 @@ local function BuildDiscordButton()
   UpdateDiscord()
 end
 
+local function BuildHost()
+  local f = CreateFrame("Frame", "JemiGuildHelperFrame", UIParent, "ButtonFrameTemplate")
+  f:SetSize(814, 426)
+  f:SetPoint("CENTER", 0, 40)
+  f:SetToplevel(true)
+  f:SetClampedToScreen(true)
+  f:SetMovable(true)
+  f:EnableMouse(true)
+  f:RegisterForDrag("LeftButton")
+  f:SetScript("OnDragStart", f.StartMoving)
+  f:SetScript("OnDragStop", f.StopMovingOrSizing)
+  f:SetTitle(JGH.TITLE)
+  f:SetPortraitToAsset(JGH.ICON_TEXTURE)
+  f:SetScript("OnShow", UpdateDiscord)
+  f:SetScript("OnHide", function() GF.HidePage(false) end)
+  f:Hide()
+  return f
+end
+
 local function Setup()
   if cf then return end
+  if Hosted() then
+    cf = BuildHost()
+    BuildDiscordButton()
+    GF.RefreshTabLabels()
+    return
+  end
   cf = CommunitiesFrame
   if not cf then return end
   BuildSideTab()
@@ -367,13 +403,19 @@ function JGH.OpenPage(key, tabIndex)
     UI.ToggleRaidsWindow(true)
     return
   end
+  if not IsInGuild() then
+    UIErrorsFrame:AddExternalErrorMessage("You are not in a guild.")
+    return
+  end
+  if Hosted() then
+    Setup()
+    cf:Show()
+    GF.ShowPage(key, tabIndex)
+    return
+  end
   if InCombatLockdown() then
     openAfterCombat = { key, tabIndex }
     UIErrorsFrame:AddExternalErrorMessage(ERR_NOT_IN_COMBAT)
-    return
-  end
-  if not IsInGuild() then
-    UIErrorsFrame:AddExternalErrorMessage("You are not in a guild.")
     return
   end
   if not C_AddOns.IsAddOnLoaded("Blizzard_Communities") then C_AddOns.LoadAddOn("Blizzard_Communities") end
@@ -397,7 +439,7 @@ function JGH.TogglePage()
   if not IsInGuild() then
     UI.ToggleRaidsWindow()
   elseif GF.IsShown() and cf:IsShown() then
-    HideUIPanel(cf)
+    if Hosted() then cf:Hide() else HideUIPanel(cf) end
   else
     JGH.OpenPage()
   end
@@ -424,5 +466,5 @@ JGH.On("RankAccessChanged", function()
 end)
 
 function GF.Init()
-  EventUtil.ContinueOnAddOnLoaded("Blizzard_Communities", Setup)
+  if not Hosted() then EventUtil.ContinueOnAddOnLoaded("Blizzard_Communities", Setup) end
 end

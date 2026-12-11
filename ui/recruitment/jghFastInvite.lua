@@ -189,7 +189,7 @@ local function InitRow(row, data)
       local name = self:GetParent().data.name
       if IsShiftKeyDown() then
         JGH.Invite.ExpectWhisper(name)
-        ChatFrameUtil.SendTell(name)
+        JGH.UI.Whisper(name)
       else
         JGH.Invite.WhisperTemplate(name)
       end
@@ -207,7 +207,7 @@ local function InitRow(row, data)
       if not JGH.CanInvite() then return "Can't invite", "Your guild rank cannot invite." end
       local reason = Contacts.InviteBlocker(self:GetParent().data.name)
       if reason then return "Can't invite", reason end
-      if JGH.DB().inviteMode == "copy" then
+      if JGH.Invite.CopyMode() then
         return "Guild invite", "Opens a box with /ginvite ready to copy."
       end
       return "Guild invite", "Opens chat with /ginvite ready. Press Enter to send it."
@@ -326,7 +326,7 @@ local function SetupClassDropdown(dd)
     if dd.Text then dd.Text:SetText(ClassText()) end
   end
   if dd.SetSelectionText then dd:SetSelectionText(ClassText) end
-  dd:SetupMenu(function(_, root)
+  UI.SetupMenu(dd, function(_, root)
     local picked, skipped = SelectedClasses(), SkippedClasses()
     if root.CreateTitle then root:CreateTitle("Right-click a class to skip it") end
     root:CreateRadio("All classes", function() return next(picked) == nil and next(skipped) == nil end, function()

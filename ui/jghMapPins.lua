@@ -219,8 +219,7 @@ local function PinLeave()
 end
 
 local function ClusterMenu(pin)
-  if not MenuUtil or not MenuUtil.CreateContextMenu then return end
-  MenuUtil.CreateContextMenu(pin, function(_, root)
+  UI.ContextMenu(pin, function(_, root)
     root:CreateTitle(WHISPER or "Whisper")
     for _, m in ipairs(pin.list) do
       root:CreateButton(JGH.ColorName(m.name, ClassOf(m)), function() UI.Whisper(m.name) end)
@@ -260,9 +259,8 @@ local function ShowFace(face, shown)
   face.Icon:SetShown(shown)
 end
 
-local function CreatePin(canvas)
-  local pin = CreateFrame("Button", nil, canvas)
-  pin:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+local function CreatePin(parent)
+  local pin = JGH.CreateDetached(JGH.GamepadUI() and "Frame" or "Button", nil, parent)
   pin.Back = CreateFace(pin, -6)
   pin.Front = CreateFace(pin, -3)
   pin.Badge = pin:CreateTexture(nil, "OVERLAY", nil, 1)
@@ -278,6 +276,9 @@ local function CreatePin(canvas)
   pin.Count:SetJustifyH("CENTER")
   pin.Count:SetJustifyV("MIDDLE")
   pin.Count:SetTextColor(1, 1, 1)
+  -- The Gamepad UI's map navigation takes up any pin with mouse scripts, and our code would then run in its flow.
+  if JGH.GamepadUI() then return pin end
+  pin:RegisterForClicks("LeftButtonUp", "RightButtonUp")
   pin:SetScript("OnEnter", PinEnter)
   pin:SetScript("OnLeave", PinLeave)
   pin:SetScript("OnHide", function(self)
@@ -456,7 +457,7 @@ end
 
 local function Pulse(canvas)
   if pulse then return pulse end
-  pulse = CreateFrame("Frame", nil, canvas)
+  pulse = JGH.CreateDetached("Frame", nil, canvas)
   pulse.Glow = pulse:CreateTexture(nil, "BACKGROUND")
   pulse.Glow:SetPoint("CENTER")
   pulse.Glow:SetTexture(MASK)
@@ -567,11 +568,11 @@ function UI.ShowOnMap(name)
   if m.rough and not Map.RoughShowing() then Map.SetRoughShowing(true) end
   focus = { name = name, at = GetTime() }
   dirty = true
-  if WorldMapFrame:IsShown() then
-    WorldMapFrame:SetMapID(m.mapID)
-  elseif InCombatLockdown() then
-    -- Opening the map from an addon is blocked in combat, so it waits for the player to open it.
+  -- Opening or turning the map from an addon is blocked in combat and under the Gamepad UI, so the player opens it.
+  if JGH.GamepadUI() or (InCombatLockdown() and not WorldMapFrame:IsShown()) then
     JGH.Msg("Open your map to see " .. name .. ".")
+  elseif WorldMapFrame:IsShown() then
+    WorldMapFrame:SetMapID(m.mapID)
   else
     OpenWorldMap(m.mapID)
   end
@@ -580,12 +581,12 @@ end
 local function OnMapShown()
   dirty = true
   doorMap = nil
-  local m = focus and not focus.start and Map.Get(focus.name)
+  local m = focus and not focus.start and not JGH.GamepadUI() and Map.Get(focus.name)
   if m and WorldMapFrame:GetMapID() ~= m.mapID then WorldMapFrame:SetMapID(m.mapID) end
 end
 
 -- The guild roster and chat name menus get Show on map too, for members with a position.
-if Menu and Menu.ModifyMenu then
+if Menu and Menu.ModifyMenu and not JGH.GamepadUI() then
   for _, tag in ipairs({ "MENU_UNIT_COMMUNITIES_GUILD_MEMBER", "MENU_UNIT_GUILD", "MENU_UNIT_FRIEND" }) do
     Menu.ModifyMenu(tag, function(_, root, data)
       local name = data and data.name
@@ -600,7 +601,16 @@ end
 
 local ROSTER_EVERY = 20
 
+local CreateButton
+
 local function OnUpdate(self, elapsed)
+  -- Runs only while the map is shown, so a long gap means it just opened; the map itself is never hooked.
+  local now = GetTime()
+  if now - (self.last or 0) > 0.5 then
+    OnMapShown()
+    CreateButton()
+  end
+  self.last = now
   -- Keeps the roster's zones fresh while the map is open.
   self.roster = (self.roster or ROSTER_EVERY) + elapsed
   if self.roster >= ROSTER_EVERY then
@@ -714,15 +724,15 @@ local function PlaceButton()
   button:SetPoint("TOPLEFT", box, "TOPLEFT", 3, -32 * slot)
 end
 
--- Made on first open, once every other addon has loaded its buttons.
-local function CreateButton()
-  if button then return end
+-- Made on first open, once every other addon has loaded its buttons; none under the Gamepad UI, whose map navigation would take it up.
+CreateButton = function()
+  if button or JGH.GamepadUI() then return end
   local lib = LibStub and LibStub("Krowi_WorldMapButtons-1.4", true)
   if lib then
     button = lib:Add(nil, "Button")
     StyleButton(button)
   else
-    button = CreateFrame("Button", "JemiGuildHelperMapButton", WorldMapFrame)
+    button = JGH.CreateDetached("Button", "JemiGuildHelperMapButton", WorldMapFrame)
     StyleButton(button)
     -- Other addons place theirs when the map opens, so wait for them.
     WorldMapFrame:HookScript("OnShow", function() C_Timer.After(0, PlaceButton) end)
@@ -735,12 +745,8 @@ end
 local function Setup()
   if setUp or not WorldMapFrame or not WorldMapFrame.GetCanvas or not C_Map.GetMapRectOnMap then return end
   setUp = true
-  local updater = CreateFrame("Frame", nil, WorldMapFrame)
+  local updater = JGH.CreateDetached("Frame", nil, WorldMapFrame)
   updater:SetScript("OnUpdate", OnUpdate)
-  WorldMapFrame:HookScript("OnShow", function()
-    OnMapShown()
-    CreateButton()
-  end)
 end
 
 local function MinimapRadius()
@@ -806,7 +812,7 @@ end
 
 local function SetupMinimap()
   if not Minimap or not C_Map.GetWorldPosFromMapPos then return end
-  local updater = CreateFrame("Frame", nil, Minimap)
+  local updater = JGH.CreateDetached("Frame", nil, Minimap)
   updater:SetScript("OnUpdate", function(self, elapsed)
     self.elapsed = (self.elapsed or 0) + elapsed
     if self.elapsed < 0.05 then return end

@@ -1,5 +1,8 @@
 <Bindings>
-	<Binding name="JEMIGUILDHELPER_SCAN" header="JEMIGUILDHELPER" category="ADDONS">
+	<Binding name="JEMIGUILDHELPER_TOGGLE" header="JEMIGUILDHELPER" category="ADDONS">
+		JemiGuildHelper.TogglePage()
+	</Binding>
+	<Binding name="JEMIGUILDHELPER_SCAN" category="ADDONS">
 		JemiGuildHelper.BindingScan()
 	</Binding>
 	<Binding name="JEMIGUILDHELPER_POST" category="ADDONS">

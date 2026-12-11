@@ -16,7 +16,7 @@ local function ReserveText(mode, names)
 end
 
 local function SetupDuration(dd, row)
-  dd:SetupMenu(function(_, root)
+  UI.SetupMenu(dd, function(_, root)
     for _, secs in ipairs(Loot.DURATIONS) do
       root:CreateRadio(secs .. "s", function() return row.dur == secs end, function()
         row.dur = secs

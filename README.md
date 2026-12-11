@@ -23,4 +23,13 @@ Click the minimap icon, or press `J` and pick the peon tab. `/jgh help` shows th
 
 Blizzard blocks addon invites on Forever, so Invite gives you `/ginvite Name` to paste.
 
+## Playing with a controller
+
+With the Gamepad UI on, the addon opens in a window of its own so the game never blocks it. Open it from the minimap icon, or bind a button under Options > Keybindings > AddOns. A few things work differently there:
+
+- `/jgh` commands, Guild Control setup and the extra right-click menu entries are off.
+- Map pins show where members are, but can't be clicked.
+- Whisper and Inspect tell you how to do it from the game instead.
+- Invite always gives you the copy box.
+
 Made with love by **Jemi** <3

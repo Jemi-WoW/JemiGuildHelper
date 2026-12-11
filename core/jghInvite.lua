@@ -74,6 +74,11 @@ function Invite.ShowCopyBox(name)
   JGH.ShowCopyBox("Guild invite", "Ctrl+C, then Enter, Ctrl+V, Enter", "/ginvite " .. name)
 end
 
+-- The Gamepad UI's chat box can't be opened for the player, so there it is always the copy box.
+function Invite.CopyMode()
+  return JGH.DB().inviteMode == "copy" or JGH.GamepadUI()
+end
+
 -- Addons cannot invite on Forever, so the user sends the command themselves.
 function Invite.Start(name)
   if not name or name == "" then return end
@@ -83,7 +88,7 @@ function Invite.Start(name)
   end
   pending[name] = GetTime()
   lastPending = name
-  if JGH.DB().inviteMode == "copy" then
+  if Invite.CopyMode() then
     Invite.ShowCopyBox(name)
   else
     local open = (ChatFrameUtil and ChatFrameUtil.OpenChat) or ChatFrame_OpenChat

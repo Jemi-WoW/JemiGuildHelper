@@ -50,10 +50,10 @@ function UI.ShowRaidLocation(info)
     C_Map.SetUserWaypoint(UiMapPoint.CreateFromCoordinates(info.map, info.x, info.y))
     if C_SuperTrack and C_SuperTrack.SetSuperTrackedUserWaypoint then C_SuperTrack.SetSuperTrackedUserWaypoint(true) end
   end
-  if WorldMapFrame:IsShown() then
-    WorldMapFrame:SetMapID(info.map)
-  elseif InCombatLockdown() then
+  if JGH.GamepadUI() or (InCombatLockdown() and not WorldMapFrame:IsShown()) then
     JGH.Msg("Waypoint set; open your map to see it.")
+  elseif WorldMapFrame:IsShown() then
+    WorldMapFrame:SetMapID(info.map)
   else
     OpenWorldMap(info.map)
   end
@@ -430,7 +430,7 @@ local function EntryMenu(e)
   local d, ev = e.data, Selected()
   if not ev then return end
   if not Raids.CanManage(ev) then return UI.NameMenu(e, d.name, d.s.c) end
-  MenuUtil.CreateContextMenu(e, function(_, root)
+  UI.ContextMenu(e, function(_, root)
     root:CreateTitle(JGH.ColorName(d.name, d.s.c))
     local other = d.name ~= JGH.PlayerName()
     root:CreateButton(WHISPER or "Whisper", function() UI.Whisper(d.name) end):SetEnabled(other)
@@ -491,7 +491,7 @@ end
 
 -- Guests need a class; only ones that can play the column's role are offered.
 local function GuestClass(owner, ev, name, target)
-  MenuUtil.CreateContextMenu(owner, function(_, root)
+  UI.ContextMenu(owner, function(_, root)
     root:CreateTitle(("Class for %s"):format(name))
     for _, c in ipairs(JGH.ClassList()) do
       if not target.role or Raids.CanRole(c.file, target.role) then
@@ -1107,7 +1107,7 @@ local function BuildDetail()
   view.SoftButton:SetPoint("LEFT", view.StatusButtons.x, "RIGHT", 8, 0)
   view.SoftButton:SetPoint("RIGHT", -14, 0)
   view.SoftButton:SetMotionScriptsWhileDisabled(true)
-  view.SoftButton:HookScript("OnMouseDown", function(self, button)
+  UI.OnDropdownPress(view.SoftButton, function(self, button)
     if button == "LeftButton" and self:IsEnabled() then OpenSoftReserve(self) end
   end)
   view.SoftButton:SetScript("OnEnter", function(self)
@@ -1330,7 +1330,8 @@ function UI.ToggleRaidsWindow(show)
     window:SetScript("OnDragStop", window.StopMovingOrSizing)
     window:SetTitle(JGH.TITLE .. ": Raids")
     window:SetPortraitToAsset(JGH.ICON_TEXTURE)
-    tinsert(UISpecialFrames, window:GetName())
+    -- The Gamepad UI closes listed windows from its own flow, where our OnHide would run.
+    if not JGH.GamepadUI() then tinsert(UISpecialFrames, window:GetName()) end
     window:HookScript("OnShow", function(self) UI.MountRaids(self, self.Inset) end)
     window:Hide()
   end
@@ -1357,8 +1358,8 @@ local function ContextClass(data, name)
   return info and info.classFile
 end
 
--- Right-clicking a player anywhere lets officers put them in an upcoming raid.
-if Menu and Menu.ModifyMenu then
+-- Right-clicking a player anywhere lets officers put them in an upcoming raid; not under the Gamepad UI, where game menus run it in their flow.
+if Menu and Menu.ModifyMenu and not JGH.GamepadUI() then
   local tags = { "PLAYER", "PARTY", "RAID_PLAYER", "FRIEND", "GUILD", "COMMUNITIES_GUILD_MEMBER", "RECENT_ALLY" }
   for _, tag in ipairs(tags) do
     Menu.ModifyMenu("MENU_UNIT_" .. tag, function(owner, root, data)

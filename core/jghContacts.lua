@@ -111,7 +111,7 @@ function Contacts.Describe(name)
   local r = Contacts.Get(name)
   local pendingAt = JGH.Invite and JGH.Invite.PendingAt(name)
   if pendingAt then
-    return JGH.DB().inviteMode == "copy" and "Paste /ginvite in chat" or "Press Enter in chat", COLORS.wait
+    return JGH.Invite.CopyMode() and "Paste /ginvite in chat" or "Press Enter in chat", COLORS.wait
   end
   if not r or r.s == "new" then
     return "New", COLORS.new

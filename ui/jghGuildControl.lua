@@ -236,6 +236,11 @@ end
 -- Opens Guild Settings straight on our page, for the Edit Discord Link button.
 function UI.OpenGuildControlPage()
   if not JGH.IsOfficer() then return end
+  -- Guild Settings is the game's own window, which our code can't drive under the Gamepad UI.
+  if JGH.GamepadUI() then
+    JGH.Msg("Edit the Discord link and rank access with the Gamepad UI turned off.")
+    return
+  end
   if InCombatLockdown() then
     UIErrorsFrame:AddExternalErrorMessage(ERR_NOT_IN_COMBAT)
     return
@@ -250,7 +255,7 @@ function UI.OpenGuildControlPage()
 end
 
 function UI.InitGuildControl()
-  if not (Menu and Menu.ModifyMenu) then return end
+  if JGH.GamepadUI() or not (Menu and Menu.ModifyMenu) then return end
   Menu.ModifyMenu("MENU_GUILD_PERMISSIONS", function(_, root)
     if not JGH.IsOfficer() then return end
     Build()

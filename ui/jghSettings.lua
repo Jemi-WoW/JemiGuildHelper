@@ -71,7 +71,8 @@ end
 
 -- A checkbox with a play arrow beside it; a plain checkbox on clients without that row.
 function Options.CheckboxWithPlay(page, key, name, default, tooltip, playText, onPlay, onChange)
-  if not CreateSettingsCheckboxWithButtonInitializer then return Options.Checkbox(page, key, name, default, tooltip, onChange) end
+  -- Its button is made inside the Options window as it draws, which the Gamepad UI then runs in its own flow.
+  if JGH.GamepadUI() or not CreateSettingsCheckboxWithButtonInitializer then return Options.Checkbox(page, key, name, default, tooltip, onChange) end
   local setting = Register(page, key, Settings.VarType.Boolean, name, default, onChange)
   local initializer = CreateSettingsCheckboxWithButtonInitializer(setting, playText, onPlay, ShowPlay, false, tooltip)
   SettingsPanel:GetLayout(page):AddInitializer(initializer)
@@ -128,6 +129,11 @@ end
 -- Opens on Jemi Guild Helper with its pages unfolded.
 function Options.Open()
   if not root then return end
+  -- Opening the game's Options from our code under the Gamepad UI blocks its next close.
+  if JGH.GamepadUI() then
+    JGH.Msg("Settings are in the game's Options, under AddOns, " .. JGH.TITLE .. ".")
+    return
+  end
   root:SetExpanded(true)
   Settings.OpenToCategory(root:GetID())
 end

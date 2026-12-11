@@ -359,8 +359,9 @@ AutoNext = function()
   if not ok or opened == false then AutoFinish(false) end
 end
 
+-- Not under the Gamepad UI: it loads and opens the game's professions window from our code; recipes are still read when the player opens it.
 function Crafts.AutoScan()
-  if auto.queue or not C_TradeSkillUI.OpenTradeSkill or not Crafts.Store() then return end
+  if JGH.GamepadUI() or auto.queue or not C_TradeSkillUI.OpenTradeSkill or not Crafts.Store() then return end
   local rec = Crafts.Get(JGH.PlayerName())
   local list, now = {}, GetTime()
   for skill in pairs(rec and rec.p or {}) do

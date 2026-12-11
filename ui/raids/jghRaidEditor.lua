@@ -129,7 +129,7 @@ local function ToggleItems(owner, kind, resume)
 end
 
 local function SetupRaid(dd)
-  dd:SetupMenu(function(_, root)
+  UI.SetupMenu(dd, function(_, root)
     for _, r in ipairs(Raids.LIST) do
       local label = ("|T%s:16:16|t %s"):format(r.icon, r.key == "other" and "Other raid or event" or (r.name .. " (" .. r.size .. ")"))
       root:CreateRadio(label, function() return form.raid == r.key end, function()
@@ -159,7 +159,7 @@ local function SetupRaid(dd)
 end
 
 local function SetupSize(dd)
-  dd:SetupMenu(function(_, root)
+  UI.SetupMenu(dd, function(_, root)
     for _, size in ipairs(Raids.SIZES) do
       root:CreateRadio(size .. " players", function() return form.size == size end, function()
         form.size = size
@@ -175,7 +175,7 @@ local function CloseLabel(mins)
 end
 
 local function SetupClose(dd)
-  dd:SetupMenu(function(_, root)
+  UI.SetupMenu(dd, function(_, root)
     for _, mins in ipairs(Raids.CLOSE_BEFORE) do
       root:CreateRadio(CloseLabel(mins), function() return form.close == mins end, function() form.close = mins end)
     end
@@ -183,7 +183,7 @@ local function SetupClose(dd)
 end
 
 local function SetupDay(dd)
-  dd:SetupMenu(function(_, root)
+  UI.SetupMenu(dd, function(_, root)
     Scroll(root)
     local days = {}
     for i = 0, DAYS - 1 do days[#days + 1] = { t = Noon(i), offset = i } end
@@ -198,7 +198,7 @@ local function SetupDay(dd)
 end
 
 local function SetupHour(dd)
-  dd:SetupMenu(function(_, root)
+  UI.SetupMenu(dd, function(_, root)
     Scroll(root)
     if Raids.Use12h() then
       local pm = form.hour >= 12
@@ -215,7 +215,7 @@ local function SetupHour(dd)
 end
 
 local function SetupMinute(dd)
-  dd:SetupMenu(function(_, root)
+  UI.SetupMenu(dd, function(_, root)
     Scroll(root)
     for m = 0, 55, 5 do
       root:CreateRadio(("%02d"):format(m), function() return form.min == m end, function() form.min = m end)
@@ -224,7 +224,7 @@ local function SetupMinute(dd)
 end
 
 local function SetupAmPm(dd)
-  dd:SetupMenu(function(_, root)
+  UI.SetupMenu(dd, function(_, root)
     for _, pm in ipairs({ false, true }) do
       root:CreateRadio(pm and "PM" or "AM", function() return (form.hour >= 12) == pm end, function()
         form.hour = form.hour % 12 + (pm and 12 or 0)
@@ -235,7 +235,7 @@ local function SetupAmPm(dd)
 end
 
 local function SetupClock(dd)
-  dd:SetupMenu(function(_, root)
+  UI.SetupMenu(dd, function(_, root)
     for _, hours in ipairs({ 24, 12 }) do
       root:CreateRadio(hours .. "h clock", function() return (hours == 12) == Raids.Use12h() end, function()
         Raids.SetClock(hours)
@@ -344,7 +344,7 @@ function UI.BuildRaidEditor(parent, onSaved)
   for _, kind in ipairs({ "S", "H" }) do
     local dd = Dropdown(170)
     if prev then dd:SetPoint("TOPLEFT", prev, "BOTTOMLEFT", 0, -8) else dd:SetPoint("TOPLEFT", box, "TOPRIGHT", 14, 0) end
-    dd:HookScript("OnMouseDown", function(self, button)
+    UI.OnDropdownPress(dd, function(self, button)
       if button == "LeftButton" then ToggleItems(self, kind) end
     end)
     ed.Reserve[kind] = dd
@@ -353,7 +353,7 @@ function UI.BuildRaidEditor(parent, onSaved)
   -- How many items each player may soft reserve for themselves from the raid view.
   ed.SoftMax = Dropdown(170)
   ed.SoftMax:SetPoint("TOPLEFT", prev, "BOTTOMLEFT", 0, -8)
-  ed.SoftMax:SetupMenu(function(_, root)
+  UI.SetupMenu(ed.SoftMax, function(_, root)
     for n = 1, 3 do
       root:CreateRadio(("%d soft reserve%s each"):format(n, n == 1 and "" or "s"), function() return form.srMax == n end, function()
         form.srMax = n

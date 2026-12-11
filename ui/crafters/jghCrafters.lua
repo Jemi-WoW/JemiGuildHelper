@@ -145,9 +145,7 @@ local function InsertLink(link)
 end
 
 local function Whisper(name, e)
-  local tell = (ChatFrameUtil and ChatFrameUtil.SendTell) or ChatFrame_SendTell
-  if tell then tell(name) end
-  if e then InsertLink(LinkOf(e)) end
+  if UI.Whisper(name) and e then InsertLink(LinkOf(e)) end
 end
 
 local function EntryTooltip(owner, e)
